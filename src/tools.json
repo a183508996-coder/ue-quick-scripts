@@ -1,0 +1,43 @@
+[
+  {
+    "id": "pbr",
+    "title": "批量换母材质",
+    "description": "选择母材质，批量替换模型材质并迁移可识别的贴图。",
+    "engine": "engines/pbr.py",
+    "interface": "ui/pbr.html",
+    "entry_class": "Tool",
+    "actions": [
+      "settings",
+      "target",
+      "auto"
+    ]
+  },
+  {
+    "id": "scene",
+    "title": "场景同步到资产",
+    "description": "以世界大纲当前材质为准，强制写回模型资产，包含参数修改。",
+    "engine": "engines/scene.py",
+    "interface": "ui/scene.html",
+    "entry_class": "SyncUI",
+    "actions": [
+      "info",
+      "preview",
+      "sync"
+    ]
+  },
+  {
+    "id": "assets",
+    "title": "A → B 材质覆盖",
+    "description": "A 是材质正确的资产，B 是修改过模型的资产：匹配槽位后单向覆盖 B。",
+    "engine": "engines/assets.py",
+    "interface": "ui/assets.html",
+    "entry_class": "SyncUI",
+    "actions": [
+      "info",
+      "preview",
+      "sync",
+      "select_source",
+      "select_target"
+    ]
+  }
+]
