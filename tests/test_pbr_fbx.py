@@ -77,5 +77,50 @@ class Tests(unittest.TestCase):
         snapshot=self.Instance('/Game/Snapshot',child)
         self.assertTrue(self.p.inherits_target(snapshot,self.root.get_path_name()))
         self.assertFalse(self.p.inherits_target(snapshot,'/Game/AnotherInstanceWithSameRoot'))
+    def test_bump_is_not_reinterpreted_as_normal(self):
+        self.graph['names']['static_switch']=['bHasBump'];self.values['bHasBump']=True
+        with self.assertRaisesRegex(RuntimeError,'高度凹凸'):self.inspect()
+    def literal(self,v):return {'op':'literal','value':v}
+    def expression(self,op,inputs=None,**properties):
+        node=types.SimpleNamespace(get_editor_property=lambda k:properties[k])
+        return {'op':op,'node':node,'inputs':inputs or {}}
+    def evaluate(self,plan):return self.p.evaluate_expression(plan,self.source,'BaseColor')
+    def test_inactive_lerp_branch_is_never_evaluated(self):
+        plan=self.expression('MaterialExpressionLinearInterpolate',{'A':{'op':'error','reason':'bad'},'B':self.literal(.7)},const_alpha=1.)
+        self.assertEqual(self.evaluate(plan)['value'],.7)
+    def test_static_switch_uses_instance_value(self):
+        plan=self.expression('MaterialExpressionStaticSwitchParameter',{'True':self.literal(.8),'False':self.literal(.2)},parameter_name='Switch')
+        self.values['Switch']=True;self.assertEqual(self.evaluate(plan)['value'],.8)
+        self.values['Switch']=False;self.assertEqual(self.evaluate(plan)['value'],.2)
+    def test_constant_arithmetic(self):
+        plan=self.expression('MaterialExpressionMultiply',{'A':self.literal([.2,.4,.6]),'B':self.literal(.5)})
+        self.assertEqual(self.evaluate(plan)['value'],[.1,.2,.3])
+    def test_unknown_active_node_is_rejected(self):
+        with self.assertRaisesRegex(RuntimeError,'暂不支持'):self.evaluate({'op':'MaterialExpressionCustom'})
+    def graph_record(self,item,role='BaseColor'):
+        plans={r:None for r,_,_,_ in self.p.ROLES};plans[role]={'op':'test'}
+        self.p.evaluate_expression=lambda plan,source,role:item if plan else None
+        return self.p.inspect_material(self.source,self.root,{'expression_plans':plans})
+    def test_packed_green_channel_is_not_treated_as_full_texture(self):
+        with self.assertRaisesRegex(RuntimeError,'打包分量'):
+            self.graph_record({'kind':'texture','value':'/Game/T','channel':'G'},'Roughness')
+    def test_nondefault_uv_is_guarded_for_generic_material(self):
+        with self.assertRaisesRegex(RuntimeError,'独立 UV'):
+            self.graph_record({'kind':'texture','value':'/Game/T','uv':(1,1.,1.)})
+    def test_basecolor_multiplier_requires_tint_parameter(self):
+        r=self.graph_record({'kind':'texture','value':'/Game/T','factor':.4})
+        bindings=[{'role':'BaseColor','kind':'texture','target':'Picture','value':'/Game/T'}]
+        params={'texture':['Picture'],'scalar':[],'vector':[],'static_switch':[]}
+        with self.assertRaisesRegex(RuntimeError,'BaseColor_Tint'):self.p.pbr_auto_bindings(r,None,bindings,params)
+        params['vector']=['BaseColor_Tint']
+        self.assertIn(('vector','BaseColor_Tint',[.4,.4,.4,1.]),self.p.pbr_auto_bindings(r,None,bindings,params))
+    def test_nonunit_normal_multiplier_is_guarded(self):
+        with self.assertRaisesRegex(RuntimeError,'额外强度'):
+            self.graph_record({'kind':'texture','value':'/Game/T','factor':.4},'Normal')
+    def test_zero_emissive_ignores_unused_color_alpha(self):
+        plans={r:None for r,_,_,_ in self.p.ROLES}
+        plans['EmissiveColor']=self.literal([0.,0.,0.,1.])
+        result=self.p.inspect_material(self.source,self.root,{'expression_plans':plans})
+        self.assertEqual(result['pool'],[])
 
 if __name__=='__main__':unittest.main()

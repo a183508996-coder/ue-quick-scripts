@@ -113,29 +113,186 @@ def node_candidate(node, source):
 
 def compile_material_graph(root):
     """Cache graph topology only. Effective instance values are never shared."""
-    graph = {'roles': {}, 'names': {kind: names(root, kind) for kind in ('texture', 'scalar', 'vector')},
+    graph = {'roles': {}, 'names': {kind: names(root, kind) for kind in ('texture', 'scalar', 'vector', 'static_switch')},
              'used_textures': list(MEL.get_used_textures(root))}
     # Exact engine-owned schema, not an inference from downloaded texture names.
-    if path(root) == '/InterchangeAssets/Materials/FBXLegacyPhongSurfaceMaterial.FBXLegacyPhongSurfaceMaterial':
+    if path(root) in {
+        '/InterchangeAssets/Materials/FBXLegacyPhongSurfaceMaterial.FBXLegacyPhongSurfaceMaterial',
+        '/InterchangeAssets/Materials/FBXLegacyLambertSurfaceMaterial.FBXLegacyLambertSurfaceMaterial',
+        '/InterchangeAssets/Materials/PhongSurfaceMaterial.PhongSurfaceMaterial',
+        '/InterchangeAssets/Materials/LambertSurfaceMaterial.LambertSurfaceMaterial',
+    }:
         required = {'DiffuseColorMapWeight', 'NormalMapWeight', 'AmbientOcclusionMapWeight'}
         if required <= set(graph['names']['scalar']) and {'DiffuseColorMap', 'NormalMap', 'AmbientOcclusionMap'} <= set(graph['names']['texture']):
             graph['profile'] = 'interchange_fbx_legacy_phong'
             return graph
-    for role, _, enum_name, _ in ROLES:
+    if path(root)=='/InterchangeAssets/Materials/PBRSurfaceMaterial_MR.PBRSurfaceMaterial_MR':
+        required={'BaseColorMap','NormalMap','MetallicMap','RoughnessMap','SpecularMap','AmbientOcclusionMap'}
+        if required <= set(graph['names']['texture']) and {n+'Weight' for n in required} <= set(graph['names']['scalar']):
+            graph['profile']='interchange_pbr_mr'
+            return graph
+    graph['expression_plans'] = expression_plans(root)
+    return graph
+
+
+def expression_plans(root):
+    """Compile bounded, pin-aware plans; retain inactive branches without evaluating them."""
+    function_outputs = {}
+    def output_name(parent, child):
+        result = MEL.get_input_node_output_name_for_material_expression(parent, child)
+        if isinstance(result, tuple):
+            return str(result[-1])
+        return str(result or '')
+    def compile_node(node, output='', owner=None, bindings=None, stack=()):
+        if node is None:return None
+        key=path(node)
+        if key in stack or len(stack)>64:return {'op':'error','reason':'材质图循环或嵌套过深'}
+        stack=stack+(key,);bindings=bindings or {};cls=node.get_class().get_name()
+        def fail(text):return {'op':'error','reason':text}
+        if cls=='MaterialExpressionFunctionInput':
+            name=str(prop(node,'input_name',''))
+            if name in bindings:return bindings[name]
+            if prop(node,'use_preview_value_as_default',False):
+                v=prop(node,'preview_value');kind=str(prop(node,'input_type',''))
+                vals=[v.x,v.y,v.z,v.w]
+                return {'op':'literal','value':vals[0] if 'SCALAR' in kind or 'BOOL' in kind else vals[:2] if 'VECTOR2' in kind else vals[:3]}
+            return fail('函数输入缺少默认值：'+name)
+        if cls=='MaterialExpressionTextureCoordinate':
+            return {'op':'uv','uv':(int(prop(node,'coordinate_index',0)),float(prop(node,'u_tiling',1)),float(prop(node,'v_tiling',1)))}
+        if cls in ('MaterialExpressionConstant','MaterialExpressionConstant2Vector','MaterialExpressionConstant3Vector','MaterialExpressionConstant4Vector',
+                   'MaterialExpressionScalarParameter','MaterialExpressionVectorParameter','MaterialExpressionStaticBoolParameter','MaterialExpressionStaticBool'):
+            return {'op':'leaf','node':node,'output':output}
+        if isinstance(node,unreal.MaterialExpressionTextureSample) or cls in ('MaterialExpressionTextureObject','MaterialExpressionTextureObjectParameter'):
+            if cls in ('MaterialExpressionTextureObject','MaterialExpressionTextureObjectParameter'):
+                return {'op':'texture_object','node':node}
+        names_in=list(MEL.get_material_expression_input_names(node))
+        children=list(MEL.get_inputs_for_material_function_expression(owner,node) if owner else MEL.get_inputs_for_material_expression(root,node))
+        connected=[path(n) for n in children if n]
+        # The Python API identifies a connection by its node, not pin index. If
+        # one node feeds multiple pins with different swizzles, never guess.
+        ambiguous={p for p in connected if connected.count(p)>1}
+        inputs={str(name): (fail('同一节点连接多个输入，无法可靠确定输出分量') if path(child) in ambiguous else compile_node(child,output_name(node,child),owner,bindings,stack))
+                for name,child in zip(names_in,children) if child}
+        if cls=='MaterialExpressionMaterialFunctionCall':
+            function=prop(node,'material_function')
+            if not isinstance(function,getattr(unreal,'MaterialFunction',())):return fail('不支持的材质函数实例或材质层')
+            fkey=path(function)
+            if fkey not in function_outputs:
+                function_outputs[fkey]=[n for n in MEL.get_material_function_expressions(function) if n.get_class().get_name()=='MaterialExpressionFunctionOutput']
+            outs=function_outputs[fkey]
+            selected=[n for n in outs if str(prop(n,'output_name',''))==output]
+            if not selected and len(outs)==1:selected=outs
+            if len(selected)!=1:return fail('无法确定材质函数输出：'+output)
+            return compile_node(selected[0],'',function,inputs,stack)
+        if cls=='MaterialExpressionFunctionOutput':return next(iter(inputs.values()),None)
+        if cls in ('MaterialExpressionReroute','MaterialExpressionNamedRerouteUsage'):
+            if cls=='MaterialExpressionNamedRerouteUsage':return compile_node(prop(node,'declaration'),output,owner,bindings,stack)
+            return next(iter(inputs.values()),None)
+        if cls=='MaterialExpressionNamedRerouteDeclaration':return next(iter(inputs.values()),None)
+        return {'op':cls,'node':node,'inputs':inputs,'output':output}
+    result={}
+    checked_roles=ROLES+[('EmissiveColor','自发光','MP_EMISSIVE_COLOR',None),('WorldPositionOffset','顶点偏移','MP_WORLD_POSITION_OFFSET',None)]
+    for role, _, enum_name, _ in checked_roles:
         enum = getattr(unreal.MaterialProperty, enum_name)
         direct = MEL.get_material_property_input_node(root, enum)
         output = MEL.get_material_property_input_node_output_name(root, enum) if direct else ''
-        nodes, seen, pending = [], set(), [direct]
-        while pending:
-            node = pending.pop()
-            if node is None or path(node) in seen:
-                continue
-            seen.add(path(node))
-            nodes.append(node)
-            if not isinstance(node, unreal.MaterialExpressionTextureSample):
-                pending.extend(n for n in MEL.get_inputs_for_material_expression(root, node) if n is not None)
-        graph['roles'][role] = {'direct': direct, 'output': output, 'nodes': nodes}
-    return graph
+        if direct is None:
+            attrs=MEL.get_material_property_input_node(root,unreal.MaterialProperty.MP_MATERIAL_ATTRIBUTES)
+            direct=attrs;output=role if role!='AO' else 'AmbientOcclusion'
+        result[role]=compile_node(direct,output)
+    return result
+
+
+def evaluate_expression(plan, source, role):
+    """Return a constant or one texture with a known swizzle and multiplier."""
+    if plan is None:return None
+    op=plan['op'];node=plan.get('node');inputs=plan.get('inputs',{});out=plan.get('output','')
+    def evaluate(p):return evaluate_expression(p,source,role)
+    def at(name,default=None):return evaluate(inputs[name]) if name in inputs else default
+    def constant(v):return {'kind':'vector' if isinstance(v,list) else 'scalar','value':v,'label':'材质图常数'}
+    def number(item):
+        if item is None or item['kind'] not in ('scalar','vector'):raise RuntimeError('需要常数输入')
+        return item['value']
+    def channel(item,mask):
+        if item is None:return None
+        if not mask or str(mask).upper() in ('RGB','RGBA','NONE'):return item
+        mask=str(mask).upper()
+        if mask not in ('R','G','B','A'):raise RuntimeError('不支持的输出分量：'+mask)
+        if item['kind']=='texture':
+            previous=item.get('channel','RGB')
+            if previous in ('R','G','B','A'):
+                if mask!='R':raise RuntimeError('不支持再次选取标量纹理的分量')
+                return item
+            return dict(item,channel=mask)
+        v=number(item)
+        return constant(v['RGBA'.index(mask)] if isinstance(v,list) else v)
+    def binary(a,b,operation):
+        av,bv=number(a),number(b)
+        if isinstance(av,list) or isinstance(bv,list):
+            length=len(av) if isinstance(av,list) else len(bv)
+            aa=av if isinstance(av,list) else [av]*length;bb=bv if isinstance(bv,list) else [bv]*length
+            if len(aa)!=len(bb):raise RuntimeError('向量维数不同')
+            return constant([operation(x,y) for x,y in zip(aa,bb)])
+        return constant(operation(av,bv))
+    if op=='error':raise RuntimeError(plan['reason'])
+    if op=='literal':return constant(plan['value'])
+    if op=='uv':return {'kind':'uv','value':plan['uv']}
+    if op=='leaf':
+        cls=node.get_class().get_name()
+        if cls in ('MaterialExpressionStaticBool','MaterialExpressionStaticBoolParameter'):
+            p=prop(node,'parameter_name');return constant(float(value(source,'static_switch',str(p)) if p else prop(node,'value',False)))
+        if cls=='MaterialExpressionConstant2Vector':return channel(constant([prop(node,'r',0.),prop(node,'g',0.)]),out)
+        return channel(node_candidate(node,source),out)
+    if op=='texture_object':
+        p=prop(node,'parameter_name');texture=value(source,'texture',str(p)) if p else prop(node,'texture')
+        if not texture:raise RuntimeError('纹理对象为空')
+        return {'kind':'texture','value':path(texture),'label':str(p or 'Texture'),'channel':'RGB','factor':1.,'uv':(0,1.,1.)}
+    if op in ('MaterialExpressionTextureSample','MaterialExpressionTextureSampleParameter2D'):
+        texture=at('Tex') or at('TextureObject') or node_candidate(node,source)
+        if not texture or texture['kind']!='texture':raise RuntimeError('采样贴图为空')
+        uv=at('UVs',{'kind':'uv','value':(0,1.,1.)})
+        if uv['kind']!='uv':raise RuntimeError('不支持的贴图 UV 变换')
+        return channel(dict(texture,channel='RGB',factor=1.,uv=tuple(uv['value'])),out)
+    if op=='MaterialExpressionStaticSwitchParameter':
+        enabled=bool(value(source,'static_switch',str(prop(node,'parameter_name'))))
+        return at('True' if enabled else 'False')
+    if op=='MaterialExpressionStaticSwitch':return at('True' if number(at('Value',constant(prop(node,'default_value',False)))) else 'False')
+    if op=='MaterialExpressionLinearInterpolate':
+        alpha=number(at('Alpha',constant(float(prop(node,'const_alpha',.5)))))
+        if not isinstance(alpha,list) and math.isclose(alpha,0.,abs_tol=1e-6):return at('A',constant(float(prop(node,'const_a',0.))))
+        if not isinstance(alpha,list) and math.isclose(alpha,1.,abs_tol=1e-6):return at('B',constant(float(prop(node,'const_b',1.))))
+        a=at('A',constant(float(prop(node,'const_a',0.))));b=at('B',constant(float(prop(node,'const_b',1.))))
+        return binary(a,b,lambda x,y:x+(y-x)*alpha)
+    if op in ('MaterialExpressionMakeMaterialAttributes','MaterialExpressionSetMaterialAttributes'):
+        name=out or ('AmbientOcclusion' if role=='AO' else role)
+        aliases={'BaseColor':['BaseColor','Base Color'],'AO':['AmbientOcclusion','Ambient Occlusion']}
+        for pin in aliases.get(role,[name]):
+            if pin in inputs:return at(pin)
+        return at('MaterialAttributes') if op.endswith('SetMaterialAttributes') else None
+    if op=='MaterialExpressionBreakMaterialAttributes':
+        p=next(iter(inputs.values()),None)
+        if p is None:return None
+        return evaluate_expression(dict(p,output=out or ('AmbientOcclusion' if role=='AO' else role)),source,role)
+    if op=='MaterialExpressionComponentMask':
+        mask=''.join(c for c in 'RGBA' if prop(node,c.lower(),False))
+        item=at('Input') if 'Input' in inputs else evaluate(next(iter(inputs.values()),None))
+        return channel(item,mask)
+    if op in ('MaterialExpressionMultiply','MaterialExpressionAdd','MaterialExpressionSubtract','MaterialExpressionDivide'):
+        a=at('A',constant(float(prop(node,'const_a',0. if op.endswith(('Add','Subtract')) else 1.))))
+        b=at('B',constant(float(prop(node,'const_b',0. if op.endswith(('Add','Subtract')) else 1.))))
+        if op=='MaterialExpressionMultiply' and (a['kind']=='texture' or b['kind']=='texture'):
+            texture,factor=(a,b) if a['kind']=='texture' else (b,a)
+            f=number(factor);old=texture.get('factor',1.)
+            return dict(texture,factor=number(binary(constant(old),constant(f),lambda x,y:x*y)))
+        return binary(a,b,{'MaterialExpressionMultiply':lambda x,y:x*y,'MaterialExpressionAdd':lambda x,y:x+y,
+                           'MaterialExpressionSubtract':lambda x,y:x-y,'MaterialExpressionDivide':lambda x,y:x/y}[op])
+    if op=='MaterialExpressionOneMinus':
+        v=next((evaluate(p) for p in inputs.values()),None)
+        if v and v['kind']=='texture':
+            if v.get('invert'):raise RuntimeError('不支持嵌套反相纹理')
+            return dict(v,invert=True)
+        return binary(constant(1.),v,lambda x,y:x-y)
+    raise RuntimeError('暂不支持的材质节点：'+op)
 
 
 def inspect_fbx_phong(source, root, graph):
@@ -146,6 +303,8 @@ def inspect_fbx_phong(source, root, graph):
     """
     scalar_names = set(graph['names']['scalar'])
     texture_names = set(graph['names']['texture'])
+    if 'bHasBump' in graph['names'].get('static_switch',[]) and value(source, 'static_switch', 'bHasBump'):
+        raise RuntimeError('材质启用了高度凹凸，不能直接作为法线贴图迁移，已保留原材质')
     pool = []
     channels = {role: {'suggested': -1, 'candidates': [], 'note': '未使用贴图，继承目标母材质参数'}
                 for role, _, _, _ in ROLES}
@@ -172,14 +331,19 @@ def inspect_fbx_phong(source, root, graph):
         if any(abs(v) > 1e-6 for v in emissive[:3]):
             raise RuntimeError('FBX 含自发光，六通道替换不能保留自发光效果，已保留原材质')
 
-    for role, parameter in (('BaseColor', 'DiffuseColorMap'), ('Normal', 'NormalMap'), ('AO', 'AmbientOcclusionMap')):
+    is_pbr=graph['profile']=='interchange_pbr_mr'
+    role_maps=[('BaseColor','BaseColorMap' if is_pbr else 'DiffuseColorMap'),('Normal','NormalMap'),('AO','AmbientOcclusionMap')]
+    if is_pbr:role_maps.extend((role,role+'Map') for role in ('Roughness','Metallic','Specular'))
+    for role, parameter in role_maps:
         weight = scalar(parameter + 'Weight')
         if math.isclose(weight, 0.0, abs_tol=1e-6):
             if role == 'BaseColor':
-                color = value(source, 'vector', 'DiffuseColor')
-                select(role, 'vector', unreal.LinearColor(color.r, color.g, color.b, 1.0), 'FBX DiffuseColor（纯色）')
+                color = value(source, 'vector', 'BaseColor' if is_pbr else 'DiffuseColor')
+                select(role, 'vector', unreal.LinearColor(color.r, color.g, color.b, 1.0), ('PBR BaseColor' if is_pbr else 'FBX DiffuseColor')+'（纯色）')
             elif role == 'AO':
                 select(role, 'scalar', scalar('AmbientOcclusion', 1.0), 'FBX AmbientOcclusion（常数）')
+            elif role in ('Roughness','Metallic','Specular'):
+                select(role,'scalar',scalar(role),'PBR '+role+'（常数）')
             continue
         if not math.isclose(weight, 1.0, abs_tol=1e-6):
             raise RuntimeError('FBX 的 ' + parameter + ' 使用部分混合权重，不能直接迁移，已保留原材质')
@@ -197,19 +361,27 @@ def inspect_fbx_phong(source, root, graph):
 
 
 def inspect_material(source, root, graph=None):
+    blend=prop(root,'blend_mode')
+    overrides=prop(source,'base_property_overrides')
+    if overrides and prop(overrides,'override_blend_mode',False):blend=prop(overrides,'blend_mode',blend)
+    if blend is not None and blend != unreal.BlendMode.BLEND_OPAQUE:
+        raise RuntimeError('透明或裁切材质需要对应母材质，六通道替换已保留原材质')
+    shading=prop(root,'shading_model')
+    if shading is not None and shading != unreal.MaterialShadingModel.MSM_DEFAULT_LIT:
+        raise RuntimeError('特殊着色模型需要对应母材质，已保留原材质')
     graph = compile_material_graph(root) if graph is None else graph
-    if graph.get('profile') == 'interchange_fbx_legacy_phong':
+    if graph.get('profile') in ('interchange_fbx_legacy_phong','interchange_pbr_mr'):
         return inspect_fbx_phong(source, root, graph)
-    pool, keys, evaluated = [], {}, {}
-
-    def read(node):
-        key = path(node)
-        if key not in evaluated:
-            evaluated[key] = node_candidate(node, source)
-        return evaluated[key]
+    pool, keys = [], {}
+    for role in ('EmissiveColor','WorldPositionOffset'):
+        extra=evaluate_expression(graph['expression_plans'].get(role),source,role)
+        if extra:
+            v=extra['value'];v=v[:3] if isinstance(v,list) else [v]
+            if extra['kind'] not in ('scalar','vector') or any(not math.isfinite(x) or abs(x)>1e-6 for x in v):
+                raise RuntimeError(role+' 超出六通道替换范围，已保留原材质')
 
     def add(item):
-        key = json.dumps([item['kind'], item['value']], sort_keys=True)
+        key = json.dumps(item, sort_keys=True)
         if key not in keys:
             keys[key] = len(pool)
             pool.append(item)
@@ -217,31 +389,32 @@ def inspect_material(source, root, graph=None):
 
     channels = {}
     for role, _, _, _ in ROLES:
-        route = graph['roles'][role]
-        direct, output = route['direct'], route['output']
-        entry = {'suggested': -1, 'candidates': [], 'note': '未连接或不支持的材质网络'}
-        if direct:
-            direct_value = read(direct)
-            entry['note'] = direct.get_class().get_name() + ' / 输出 ' + str(output)
-            for node in route['nodes']:
-                item = read(node)
-                if item and (item['kind'] == 'texture' or node == direct):
-                    idx = add(item)
-                    if idx not in entry['candidates']:
-                        entry['candidates'].append(idx)
-            if direct_value and (direct_value['kind'] == 'scalar' or str(output).upper() in ('', 'NONE', 'RGB', 'RGBA')):
-                entry['suggested'] = add(direct_value)
-            else:
-                entry['note'] += '；复杂网络或分量输出'
+        item = evaluate_expression(graph['expression_plans'][role], source, role)
+        entry = {'suggested': -1, 'candidates': [], 'note': '未连接，继承目标母材质'}
+        if item:
+            if item['kind'] in ('scalar','vector'):
+                constants=item['value'] if isinstance(item['value'],list) else [item['value']]
+                if any(not math.isfinite(float(x)) for x in constants):raise RuntimeError('材质包含非有限参数')
+            if item['kind']=='texture':
+                if tuple(item.get('uv',(0,1.,1.))) != (0,1.,1.):
+                    raise RuntimeError(role+' 使用独立 UV，已保留原材质')
+                if item.get('invert') or item.get('channel','RGB') not in ('RGB','R') or (role in ('BaseColor','Normal') and item.get('channel','RGB')!='RGB'):
+                    raise RuntimeError(role+' 使用打包分量或反相，需要拆图或匹配的母材质，已保留原材质')
+                factor=item.get('factor',1.)
+                components=factor if isinstance(factor,list) else [factor]*3
+                if any(not math.isfinite(float(x)) for x in components):raise RuntimeError('材质包含非有限参数')
+                if role!='BaseColor' and any(not math.isclose(x,1.,abs_tol=1e-6) for x in components[:3]):
+                    raise RuntimeError(role+' 有额外强度运算，已保留原材质')
+            elif item['kind']=='vector':
+                v=item['value']
+                if role=='BaseColor':item=dict(item,value=(v+[1.]*4)[:3]+[1.])
+                elif role=='Normal':
+                    if v[:3]!=[0.,0.,1.]:raise RuntimeError('法线不是默认平面法线，已保留原材质')
+                    item=None
+                else:item=dict(item,kind='scalar',value=v[0])
+            if item:
+                idx=add(item);entry={'suggested':idx,'candidates':[idx],'note':item.get('label','材质图连接')}
         channels[role] = entry
-    for kind in ('texture', 'scalar', 'vector'):
-        for name in graph['names'][kind]:
-            current = value(source, kind, name)
-            if kind == 'texture' and not current:
-                continue
-            add(candidate(kind, current, name + (' → ' + path(current) if kind == 'texture' else '')))
-    for texture in graph['used_textures']:
-        add(candidate('texture', texture, '母材质默认纹理 → ' + path(texture)))
     return {'source': path(source), 'parent': path(root), 'pool': pool, 'channels': channels}
 
 
@@ -299,6 +472,13 @@ def pbr_auto_bindings(record, target, bindings, parameter_names):
         item = pool[idx] if 0 <= idx < len(pool) else None
         source_textures = [pool[i] for i in channel.get('candidates', []) if pool[i]['kind'] == 'texture']
         has_map = role in mapped
+        if has_map and item and role=='BaseColor':
+            factor=item.get('factor',1.)
+            components=factor if isinstance(factor,list) else [factor]*3
+            if any(not math.isclose(x,1.,abs_tol=1e-6) for x in components[:3]):
+                parameter=find_parameter(parameter_names.get('vector',[]),vector_aliases['BaseColor'])
+                if not parameter:raise RuntimeError('基础色贴图有乘色，需要目标母材质提供 BaseColor_Tint 参数')
+                writes.append(('vector',parameter,components[:3]+[1.]))
         if source_textures and not has_map:
             raise RuntimeError(record['source'] + '：' + label + '通道存在无法自动对应的贴图连接，本次保留原材质。')
         if item and not has_map:

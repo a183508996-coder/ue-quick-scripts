@@ -20,6 +20,11 @@ T_Roughness、T_Metallic、T_AO、T_Specular。
 已使用指定母材质的实例保留现有设置。
 通过多层实例继承指定母材质的场景固化实例同样保留，不重复转换。
 FBX 的内置 Phong 材质按实际参数权重读取，不复制未启用的默认贴图。
+0.1.2 增加 Legacy Lambert、Lambert、Phong 和 PBR MR 内置导入模板。
+支持普通材质的简单函数、静态开关、Lerp 0/1 选支和基础色乘色。
+基础色乘色需要目标提供 BaseColor_Tint 等可识别颜色参数。
+木材、金属、塑料、石材、混凝土等普通不透明材质按六通道处理，
+不根据材质的名称判断支持与否。具体限制见 MATERIAL_COMPATIBILITY.md。
 Phong 高光和光泽参数不会直接当作 PBR 粗糙度或金属度图。
 部分权重混合、独立贴图 UV、透明、自发光等不能直接保持的效果会保留原材质。
 新实例保存到 /Game/ConvertedMaterials，原材质保留。
