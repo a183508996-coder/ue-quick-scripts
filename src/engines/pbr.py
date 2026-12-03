@@ -56,6 +56,18 @@ def root_material(mat):
     return mat
 
 
+def inherits_target(mat, target_path):
+    """A saved scene snapshot may have several instance parents above the target."""
+    seen = set()
+    while mat and path(mat) not in seen:
+        key = path(mat)
+        if key == target_path:
+            return True
+        seen.add(key)
+        mat = prop(mat, 'parent') if isinstance(mat, unreal.MaterialInstanceConstant) else None
+    return False
+
+
 def names(mat, kind):
     return sorted(str(n) for n in getattr(MEL, "get_" + kind + "_parameter_names")(mat))
 
@@ -103,6 +115,12 @@ def compile_material_graph(root):
     """Cache graph topology only. Effective instance values are never shared."""
     graph = {'roles': {}, 'names': {kind: names(root, kind) for kind in ('texture', 'scalar', 'vector')},
              'used_textures': list(MEL.get_used_textures(root))}
+    # Exact engine-owned schema, not an inference from downloaded texture names.
+    if path(root) == '/InterchangeAssets/Materials/FBXLegacyPhongSurfaceMaterial.FBXLegacyPhongSurfaceMaterial':
+        required = {'DiffuseColorMapWeight', 'NormalMapWeight', 'AmbientOcclusionMapWeight'}
+        if required <= set(graph['names']['scalar']) and {'DiffuseColorMap', 'NormalMap', 'AmbientOcclusionMap'} <= set(graph['names']['texture']):
+            graph['profile'] = 'interchange_fbx_legacy_phong'
+            return graph
     for role, _, enum_name, _ in ROLES:
         enum = getattr(unreal.MaterialProperty, enum_name)
         direct = MEL.get_material_property_input_node(root, enum)
@@ -120,8 +138,68 @@ def compile_material_graph(root):
     return graph
 
 
+def inspect_fbx_phong(source, root, graph):
+    """Read the effective FBX map weights; disabled fallback maps are not source maps.
+
+    Phong specular/shininess maps are not interchangeable with scalar PBR maps.
+    Keep those branches unconverted rather than guessing a channel or baking.
+    """
+    scalar_names = set(graph['names']['scalar'])
+    texture_names = set(graph['names']['texture'])
+    pool = []
+    channels = {role: {'suggested': -1, 'candidates': [], 'note': '未使用贴图，继承目标母材质参数'}
+                for role, _, _, _ in ROLES}
+
+    def scalar(name, default=0.0):
+        result = float(value(source, 'scalar', name)) if name in scalar_names else default
+        if not math.isfinite(result):
+            raise RuntimeError('FBX 材质参数不是有限数值：' + name)
+        return result
+
+    def select(role, kind, current, label):
+        index = len(pool)
+        pool.append(candidate(kind, current, label))
+        channels[role] = {'suggested': index, 'candidates': [index], 'note': label}
+
+    for name in ('SpecularColorMapWeight', 'ShininessMapWeight', 'AmbientColorMapWeight',
+                 'EmissiveColorMapWeight', 'OpacityMapWeight', 'OpacityMaskMapWeight'):
+        if not math.isclose(scalar(name), 0.0, abs_tol=1e-6):
+            raise RuntimeError('FBX 的 ' + name + ' 分支不能直接对应六个 PBR 通道，已保留原材质')
+    if not math.isclose(scalar('Opacity', 1.0), 1.0, abs_tol=1e-6):
+        raise RuntimeError('FBX 含透明度，六通道替换不能保留透明效果，已保留原材质')
+    if 'EmissiveColor' in graph['names']['vector']:
+        emissive = serial_value('vector', value(source, 'vector', 'EmissiveColor'))
+        if any(abs(v) > 1e-6 for v in emissive[:3]):
+            raise RuntimeError('FBX 含自发光，六通道替换不能保留自发光效果，已保留原材质')
+
+    for role, parameter in (('BaseColor', 'DiffuseColorMap'), ('Normal', 'NormalMap'), ('AO', 'AmbientOcclusionMap')):
+        weight = scalar(parameter + 'Weight')
+        if math.isclose(weight, 0.0, abs_tol=1e-6):
+            if role == 'BaseColor':
+                color = value(source, 'vector', 'DiffuseColor')
+                select(role, 'vector', unreal.LinearColor(color.r, color.g, color.b, 1.0), 'FBX DiffuseColor（纯色）')
+            elif role == 'AO':
+                select(role, 'scalar', scalar('AmbientOcclusion', 1.0), 'FBX AmbientOcclusion（常数）')
+            continue
+        if not math.isclose(weight, 1.0, abs_tol=1e-6):
+            raise RuntimeError('FBX 的 ' + parameter + ' 使用部分混合权重，不能直接迁移，已保留原材质')
+        if parameter not in texture_names:
+            raise RuntimeError('FBX 已启用但缺少贴图参数：' + parameter)
+        texture = value(source, 'texture', parameter)
+        if not texture:
+            raise RuntimeError('FBX 已启用但贴图为空：' + parameter)
+        for axis in ('U', 'V'):
+            if not math.isclose(scalar(parameter + 'Tiling' + axis, 1.0), 1.0, abs_tol=1e-6):
+                raise RuntimeError('FBX 的 ' + parameter + ' 有独立 UV 平铺，需先统一 UV，已保留原材质')
+        select(role, 'texture', texture, 'FBX ' + parameter + '（权重 1）')
+    return {'source': path(source), 'parent': path(root), 'pool': pool, 'channels': channels,
+            'profile': graph['profile']}
+
+
 def inspect_material(source, root, graph=None):
     graph = compile_material_graph(root) if graph is None else graph
+    if graph.get('profile') == 'interchange_fbx_legacy_phong':
+        return inspect_fbx_phong(source, root, graph)
     pool, keys, evaluated = [], {}, {}
 
     def read(node):
@@ -419,7 +497,7 @@ class Tool:
         materials, skipped, already = [], [], []
         for record in scan['materials']:
             source = EAL.load_asset(record['source'])
-            if source == target or prop(source, 'parent') == target:
+            if inherits_target(source, path(target)):
                 already.append(record['source'])
                 continue
             try:
@@ -511,7 +589,7 @@ class Tool:
         records, groups, already_count = [], {}, 0
         skip_parent = data.get('skip_parent', '')
         for source in sources.values():
-            if skip_parent and (path(source) == skip_parent or path(prop(source, 'parent')) == skip_parent):
+            if skip_parent and inherits_target(source, skip_parent):
                 records.append({'source': path(source), 'parent': skip_parent, 'pool': [], 'channels': {}, 'error': ''})
                 already_count += 1
                 continue
@@ -606,7 +684,14 @@ class Tool:
         destination = Path(report["manifest"])
         temporary = destination.with_suffix(".tmp")
         temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(str(temporary), str(destination))
+        for attempt in range(6):
+            try:
+                os.replace(str(temporary), str(destination))
+                return
+            except OSError as exc:
+                if getattr(exc, 'winerror', None) not in (5, 32, 33) or attempt == 5:
+                    raise
+                time.sleep(.01 * (2 ** attempt))
 
     def apply(self, data):
         if not self.plan or data.get("scan_id") != self.plan["id"]:

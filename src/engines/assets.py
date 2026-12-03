@@ -2,6 +2,7 @@ import builtins
 import datetime
 import difflib
 import json
+import os
 import queue
 import re
 import secrets
@@ -97,7 +98,14 @@ def public_plan(plan):
 
 def journal(report):
     path=Path(report['report_path']);tmp=path.with_suffix('.tmp')
-    tmp.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');tmp.replace(path)
+    tmp.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+    for attempt in range(6):
+        try:
+            os.replace(str(tmp),str(path))
+            return
+        except OSError as exc:
+            if getattr(exc,'winerror',None) not in (5,32,33) or attempt==5:raise
+            time.sleep(.01*(2**attempt))
 
 
 def apply_plan(plan,choices,force=True):

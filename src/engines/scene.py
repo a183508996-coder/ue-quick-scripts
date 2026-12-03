@@ -109,7 +109,13 @@ def build_plan(actors,force=True):
 def persist_report(report):
     filename=Path(report['report_path']);temporary=filename.with_suffix('.tmp')
     temporary.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
-    os.replace(str(temporary),str(filename))
+    for attempt in range(6):
+        try:
+            os.replace(str(temporary),str(filename))
+            return
+        except OSError as exc:
+            if getattr(exc,'winerror',None) not in (5,32,33) or attempt==5:raise
+            time.sleep(.01*(2**attempt))
 
 
 def persistent_parent(material):
