@@ -17,8 +17,8 @@ def finish(operation):
 try:
     ns=runpy.run_path(str(base/'dist/UE材质工具箱.py'),run_name='suite_test')
     suite=ns['MaterialSuite']();E=unreal.EditorAssetLibrary;M=unreal.MaterialEditingLibrary
-    assert set(suite.children)=={'pbr','scene','assets'}
-    assert len({id(child.dispatch.__globals__) for child in suite.children.values()})==3
+    assert set(suite.children)=={'pbr','scene','assets','pivot'}
+    assert len({id(child.dispatch.__globals__) for child in suite.children.values()})==4
     source_mat=unreal.load_asset(os.environ['UE_TEST_SOURCE_MATERIAL']);assert source_mat
     mother=unreal.load_asset(os.environ['UE_TEST_MOTHER_MATERIAL']);assert mother
     meshes=[]

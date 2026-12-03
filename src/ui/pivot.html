@@ -1,0 +1,12 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>底部操作枢轴</title>
+<style>:root{color-scheme:dark;font:16px system-ui,'Microsoft YaHei',sans-serif;background:#111922;color:#e6eef5}body{max-width:760px;margin:40px auto;padding:20px}h1{font-size:26px}p{color:#adbed0;line-height:1.8}button{font:inherit;padding:12px 20px;margin:8px 10px 12px 0;color:#fff;background:#294b67;border:1px solid #48627e;border-radius:6px;cursor:pointer}button.primary{background:#207da2}button:disabled{opacity:.5;cursor:wait}pre{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;background:#142633;padding:18px}details{margin-top:18px}</style>
+<h1>底部操作枢轴</h1><p>在 UE 世界大纲选中静态网格模型，切到选择模式（Shift＋1），一键把操作轴放到各模型整体的世界包围盒底部中心。</p>
+<p>模型不动、不新增大纲对象、不修改网格资产。Location、Rotation、Scale 保持原值；原来非零的位置不会自动归零。设置保存在关卡中，重新拖入网格的新物体不会继承。</p>
+<button id="preview">读取选中模型</button><button id="apply" class="primary">设置底部枢轴</button>
+<pre id="status">选中模型后，可以直接设置，也可以先读取预览。</pre><details><summary>查看明细</summary><pre id="detail">尚未处理</pre></details>
+<p>完成后检查并保存关卡。多块分离几何合在一个 Actor 时，按整个 Actor 计算。需要修改网格真实枢轴、归零已有非零位移或处理重新导入补偿时，应使用专门流程。</p>
+<script>
+const $=id=>document.getElementById(id),token=location.hash.slice(1);let busy=false;
+async function api(action,data){const r=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Tool-Token':token},body:JSON.stringify(data)});const job=await r.json();if(!r.ok)throw Error(job.error||'连接失败');for(;;){await new Promise(r=>setTimeout(r,300));const r=await fetch('/job/'+job.job,{headers:{'X-Tool-Token':token}});const state=await r.json();if(!r.ok)throw Error(state.error||'读取任务失败');if(state.state==='error')throw Error(state.error);if(state.state==='done')return state.result;$('status').textContent=state.message||'正在处理…'}}
+for(const action of ['preview','apply'])$(action).onclick=async()=>{if(busy)return;busy=true;document.querySelectorAll('button').forEach(n=>n.disabled=true);try{const r=await api(action,{});$('status').textContent=action==='preview'?`已选 ${r.selected} 个对象，可处理 ${r.eligible} 个，待更新 ${r.to_change} 个。`:`已更新 ${r.changed} 个枢轴，${r.already} 个已在底部，跳过 ${r.skipped.length} 个。\n${r.message}\n耗时 ${r.elapsed_seconds} 秒。`;$('status').textContent+=(r.warnings||[]).map(x=>'\n'+x).join('');$('detail').textContent=JSON.stringify({actors:r.actors,skipped:r.skipped},null,2)}catch(e){$('status').textContent='提示：'+e.message}finally{busy=false;document.querySelectorAll('button').forEach(n=>n.disabled=false)}};
+</script></html>

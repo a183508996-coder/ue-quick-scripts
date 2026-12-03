@@ -45,11 +45,11 @@ class Tests(unittest.TestCase):
     def test_single_listener_and_all_pages(self):
         self.assertEqual(len(callbacks),1)
         self.assertIn('role="tablist"',self.request('/')[1])
-        for key in ('pbr','scene','assets'):
+        for key in ('pbr','scene','assets','pivot'):
             status,html=self.request('/tool/'+key+'/')
             self.assertEqual(status,200);self.assertIn('/api/'+key+'/',html)
     def test_dispatch_namespaces_and_reentrancy(self):
-        for key,action in [('pbr','auto'),('scene','sync'),('assets','sync')]:
+        for key,action in [('pbr','auto'),('scene','sync'),('assets','sync'),('pivot','apply')]:
             status,raw=self.request('/api/'+key+'/'+action,{'marker':key})
             self.assertEqual(status,202);job=json.loads(raw)['job']
             self.suite.tick(0);self.suite.tick(0)
@@ -59,6 +59,7 @@ class Tests(unittest.TestCase):
     def test_concurrent_task_rejected_not_misrouted(self):
         self.assertEqual(self.request('/api/pbr/auto',{})[0],202)
         self.assertEqual(self.request('/api/scene/sync',{})[0],409)
+        self.assertEqual(self.request('/api/pivot/apply',{})[0],409)
         self.suite.tick(0)
         self.assertEqual(self.request('/api/assets/sync',{})[0],409)
         self.suite.tick(0)
@@ -85,11 +86,11 @@ class Tests(unittest.TestCase):
         self.assertFalse(self.suite.pending)
         self.assertEqual(self.request('/api/scene/info',{})[0],202)
     def test_engine_logic_identical_and_independent(self):
-        originals={key:'engines/'+key+'.py' for key in ('pbr','scene','assets')}
+        originals={key:'engines/'+key+'.py' for key in ('pbr','scene','assets','pivot')}
         for key,path in originals.items():
             original=(base/'src'/path).read_text(encoding='utf-8')
             self.assertEqual(m.ENGINE_SOURCES[key].split('INTERFACE = ')[0].rstrip(),original.rstrip())
-        self.assertEqual(len({id(child.dispatch.__globals__) for child in self.original_children.values()}),3)
-        self.assertTrue(all(child.server is None and child.callback is None for child in self.original_children.values()))
+        self.assertEqual(len({id(child.dispatch.__globals__) for child in self.original_children.values()}),4)
+        self.assertTrue(all(getattr(child,'server',None) is None and getattr(child,'callback',None) is None for child in self.original_children.values()))
 
 if __name__=='__main__':unittest.main(verbosity=2)

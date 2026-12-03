@@ -171,9 +171,30 @@ try:
     color_instance=color_mesh.get_material(0);color_value=M.get_material_instance_vector_parameter_value(color_instance,'BaseColor_Tint')
     check('FBX_pure_color_and_no_default_texture_copied',color_result['created']==1 and color_result['textures']==0 and not color_result['skipped'] and all(abs(x-y)<1e-5 for x,y in zip([color_value.r,color_value.g,color_value.b,color_value.a],[.2,.4,.6,1.])))
     check('FBX_pure_color_map_switch_disabled',not M.get_material_instance_static_switch_parameter_value(color_instance,'Use_BaseColor_Texture'))
+    # The new tab must also preserve the actual FBX geometry and material workflow.
+    def actor_snapshot(actor):
+        o,e=actor.get_actor_bounds(False);r=actor.get_actor_rotation()
+        def xyz(v):return [v.x,v.y,v.z]
+        comp=actor.get_component_by_class(unreal.StaticMeshComponent)
+        return [xyz(actor.get_actor_location()),[r.pitch,r.yaw,r.roll],xyz(actor.get_actor_scale3d()),xyz(o),xyz(e),
+                [path(comp.get_material(i)) for i in range(comp.get_num_materials())]]
+    pivot_before={path(actor):actor_snapshot(actor) for actor in actors}
+    selection=SelectionProxy(unreal,meshes);selection.actors=actors
+    suite.children['pivot'].dispatch.__globals__['unreal']=selection
+    pivot_result=finish(suite.dispatch('pivot/apply',{}))
+    report['pivot_fbx']={k:pivot_result[k] for k in ('eligible','changed','already','skipped','warnings','elapsed_seconds')}
+    check('FBX_pivot_all_selected_models_handled',pivot_result['eligible']==len(actors) and not pivot_result['skipped'])
+    check('FBX_pivot_preserves_geometry_transforms_and_materials',all(actor_snapshot(actor)==pivot_before[path(actor)] for actor in actors))
+    for actor in actors:
+        o,e=actor.get_actor_bounds(False)
+        world=unreal.MathLibrary.transform_location(actor.get_actor_transform(),actor.get_editor_property('pivot_offset'))
+        assert max(abs(world.x-o.x),abs(world.y-o.y),abs(world.z-(o.z-e.z)))<.1
+    check('FBX_pivot_world_bottom_verified',True)
+    check('FBX_pivot_repeat_no_changes',finish(suite.dispatch('pivot/apply',{}))['changed']==0)
     E.save_loaded_assets(meshes,only_if_is_dirty=False)
     report['reload_expectations']=[{'mesh':path(mesh),'materials':[path(slot.material_interface) for slot in mesh.get_editor_property('static_materials')],'roughness':M.get_material_instance_scalar_parameter_value(mesh.get_material(0),roughness),'parameter':roughness} for mesh in meshes]
     check('all_three_engines_used_through_suite_dispatch',True)
+    check('all_four_engines_used_through_suite_dispatch',True)
     report['ok']=True
     report['limits']='UE 5.8 commandlet + NullRHI; real FBX import and UE asset/scene operations. Content-browser selection injected. Does not verify live GUI or GPU appearance.'
 except Exception:report['failures'].append(traceback.format_exc())

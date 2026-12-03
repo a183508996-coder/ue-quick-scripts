@@ -1,0 +1,89 @@
+"""Isolated project only. Commandlet selection is injected; Actor APIs are real."""
+import json
+from pathlib import Path
+import runpy
+import secrets
+import time
+import unreal as u
+
+base=Path(__file__).resolve().parents[1]
+saved=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_saved_dir()))/'PivotRegression'
+saved.mkdir(parents=True,exist_ok=True)
+report={'ok':False,'engine':u.SystemLibrary.get_engine_version(),'checks':{}}
+def persist(): (saved/'results.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf8')
+def check(name,condition):
+    report['checks'][name]=bool(condition);persist();assert condition,name
+def finish(op):
+    while True:
+        try:next(op)
+        except StopIteration as done:return done.value
+def vec(v):return [float(v.x),float(v.y),float(v.z)]
+def close(a,b):return all(abs(x-y)<.01 for x,y in zip(a,b))
+def mesh_snapshot(mesh):
+    bounds=mesh.get_bounds()
+    return {'origin':vec(bounds.origin),'extent':vec(bounds.box_extent),'radius':bounds.sphere_radius,
+            'materials':[s.material_interface.get_path_name() if s.material_interface else '' for s in mesh.get_editor_property('static_materials')]}
+def snapshot(a):
+    o,e=a.get_actor_bounds(False)
+    r=a.get_actor_rotation()
+    return {'location':vec(a.get_actor_location()),'rotation':[r.pitch,r.yaw,r.roll],'scale':vec(a.get_actor_scale3d()),
+            'origin':vec(o),'extent':vec(e),'mesh':a.static_mesh_component.static_mesh.get_path_name()}
+try:
+    level='/Game/PivotRegression/Run_'+secrets.token_hex(5)
+    level_api=u.get_editor_subsystem(u.LevelEditorSubsystem)
+    assert level_api.new_level(level)
+    actor_api=u.get_editor_subsystem(u.EditorActorSubsystem)
+    mesh=u.load_asset('/Engine/BasicShapes/Cube');assert mesh
+    actors=[]
+    for i in range(200):
+        a=actor_api.spawn_actor_from_class(u.StaticMeshActor,u.Vector(i*150,70 if i%2 else 0,0 if i%3 else 300),u.Rotator(15 if i%4 else 0,i%90,25 if i%3 else 0))
+        a.static_mesh_component.set_static_mesh(mesh)
+        a.set_actor_scale3d(u.Vector(-2 if i%5==0 else 1,1.5,2))
+        a.set_editor_property('pivot_offset',u.Vector(1,2,3));actors.append(a)
+    zero=actor_api.spawn_actor_from_class(u.StaticMeshActor,u.Vector(0,0,0));zero.static_mesh_component.set_static_mesh(mesh);zero.set_actor_scale3d(u.Vector(0,1,1))
+    light=actor_api.spawn_actor_from_class(u.PointLight,u.Vector(0,0,0))
+    selection=actors+[zero,light];actor_api.set_selected_level_actors(selection)
+    before={a.get_path_name():snapshot(a) for a in actors}
+    original_count=len(actor_api.get_all_level_actors());mesh_bounds=mesh_snapshot(mesh)
+    suite=runpy.run_path(str(base/'dist/UE材质工具箱.py'),run_name='pivot_regression')['MaterialSuite']()
+    # Commandlets have no live Outliner selection; inject only this boundary.
+    class Selection:
+        def __init__(self):self.items=list(selection)
+        def get_selected_level_actors(self):return list(self.items)
+        def clear_actor_selection_set(self):self.items=[]
+        def set_selected_level_actors(self,items):self.items=list(items)
+        def __getattr__(self,key):return getattr(actor_api,key)
+    selected=Selection()
+    class Proxy:
+        def get_editor_subsystem(self,kind):return selected if kind==u.EditorActorSubsystem else u.get_editor_subsystem(kind)
+        def __getattr__(self,key):return getattr(u,key)
+    suite.children['pivot'].dispatch.__globals__['unreal']=Proxy()
+    check('four_tabs_registered',set(suite.children)=={'pbr','scene','assets','pivot'})
+    preview=finish(suite.dispatch('pivot/preview',{}))
+    check('preview_no_actor_edits',all(vec(a.get_editor_property('pivot_offset'))==[1.,2.,3.] for a in actors))
+    check('invalid_objects_skipped',preview['eligible']==200 and len(preview['skipped'])==2)
+    start=time.perf_counter();result=finish(suite.dispatch('pivot/apply',{}))
+    report['batch']={'actors':len(actors),'changed':result['changed'],'seconds':round(time.perf_counter()-start,3),'warnings':result['warnings']};persist()
+    check('all_valid_actors_updated',result['changed']==200)
+    report['exact_snapshot_differences']=[{'before':before[a.get_path_name()],'after':snapshot(a)} for a in actors if snapshot(a)!=before[a.get_path_name()]][:3];persist()
+    check('actor_transforms_and_world_geometry_preserved',all(snapshot(a)==before[a.get_path_name()] for a in actors))
+    check('no_actor_added_or_removed',len(actor_api.get_all_level_actors())==original_count)
+    check('mesh_asset_bounds_and_materials_unchanged',mesh_snapshot(mesh)==mesh_bounds)
+    check('selection_preserved_injected_boundary',set(a.get_path_name() for a in selected.get_selected_level_actors())==set(a.get_path_name() for a in selection))
+    def is_bottom(a):
+        o,e=a.get_actor_bounds(False)
+        world=u.MathLibrary.transform_location(a.get_actor_transform(),a.get_editor_property('pivot_offset'))
+        return close(vec(world),[o.x,o.y,o.z-e.z])
+    check('rotated_scaled_negative_scale_pivots_at_world_bottom',all(is_bottom(a) for a in actors))
+    start=time.perf_counter()
+    for i in range(20):
+        repeated=finish(suite.dispatch('pivot/apply',{}));assert repeated['changed']==0 and repeated['already']==200
+    report['repeat_20_seconds']=round(time.perf_counter()-start,3)
+    check('repeat_20_times_idempotent',all(is_bottom(a) and snapshot(a)==before[a.get_path_name()] for a in actors))
+    check('zero_scale_not_modified',vec(zero.get_editor_property('pivot_offset'))==[0.,0.,0.])
+    assert level_api.save_current_level()
+    report['reload']={'level':level,'actors':[{'name':a.get_name(),'pivot':vec(a.get_editor_property('pivot_offset')),'snapshot':snapshot(a)} for a in actors]}
+    report['ok']=True;persist()
+except Exception:
+    import traceback
+    report['error']=traceback.format_exc();persist();raise

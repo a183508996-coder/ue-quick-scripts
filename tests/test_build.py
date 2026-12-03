@@ -19,12 +19,12 @@ class BuildTests(unittest.TestCase):
         self.specs=json.loads(self.config.read_text(encoding='utf-8'))
     def save(self):self.config.write_text(json.dumps(self.specs),encoding='utf-8')
     def test_deterministic_build(self):self.assertEqual(builder.build_source(),builder.build_source())
-    def test_fourth_tool_needs_only_registration_and_files(self):
-        self.specs.append({'id':'fourth','title':'第四个功能','description':'扩展测试','engine':'engines/fourth.py','interface':'ui/fourth.html','entry_class':'Fourth','actions':['info']});self.save()
-        (self.root/'src/engines/fourth.py').write_text('class Fourth:\n    pass\n',encoding='utf-8')
-        (self.root/'src/ui/fourth.html').write_text("<script>fetch('/api/'+action)</script>",encoding='utf-8')
+    def test_next_tool_needs_only_registration_and_files(self):
+        self.specs.append({'id':'extra','title':'新增扩展功能','description':'扩展测试','engine':'engines/extra.py','interface':'ui/extra.html','entry_class':'Extra','actions':['info']});self.save()
+        (self.root/'src/engines/extra.py').write_text('class Extra:\n    pass\n',encoding='utf-8')
+        (self.root/'src/ui/extra.html').write_text("<script>fetch('/api/'+action)</script>",encoding='utf-8')
         output=builder.build_source()
-        self.assertIn('/api/fourth/',output);self.assertIn('Fourth',output);self.assertIn('第四个功能',output)
+        self.assertIn('/api/extra/',output);self.assertIn('Extra',output);self.assertIn('新增扩展功能',output)
     def test_duplicate_ids_rejected(self):
         self.specs.append(self.specs[0]);self.save()
         with self.assertRaisesRegex(ValueError,'duplicate'):builder.build_source()
