@@ -44,7 +44,7 @@ class PivotTests(unittest.TestCase):
         fake.get_editor_subsystem=lambda cls:self.sub
         fake.EditorLevelLibrary=types.SimpleNamespace(editor_invalidate_viewports=lambda:None)
         def duplicate(source,path):self.copies+=1;return Mesh(path)
-        fake.EditorAssetLibrary=types.SimpleNamespace(duplicate_asset=duplicate)
+        fake.EditorAssetLibrary=types.SimpleNamespace(duplicate_asset=duplicate,remove_metadata_tag=lambda *args:None)
         def capture(a):
             if a.initial is None:a.initial=(a.static_mesh_component.static_mesh,a.location,a.offset)
             return ''
@@ -146,3 +146,25 @@ class PivotTests(unittest.TestCase):
     def test_initial_metadata_rejects_incomplete_parent_state(self):
         record=self.initial_record();record['parent']={'path':''};self.raw_metadata=json.dumps(record)
         with self.assertRaisesRegex(RuntimeError,'记录损坏'):self.module['read_original'](Actor('A'))
+
+
+    def test_asset_state_rejects_corruption_and_ignores_duplicate_identity(self):
+        mesh=Mesh('/Game/A.A')
+        record={'schema':1,'target':mesh.path,'backup':'/Game/_UEQuickTools/PivotAssetBackups/Initial_x/M.M',
+                'offset':[0.,0.,50.],'expected':{},'pivots':{}}
+        self.raw_metadata=json.dumps(record)
+        self.assertEqual(self.module['asset_offset'](mesh),[0.,0.,50.])
+        self.assertIsNone(self.module['read_asset_state'](Mesh('/Game/B.B')))
+        for key,value in [('offset',[float('nan'),0,0]),('backup','/Engine/Cube'),('pivots',{'actor':[0,0]})]:
+            broken=dict(record);broken[key]=value;self.raw_metadata=json.dumps(broken)
+            with self.assertRaisesRegex(RuntimeError,'记录损坏'):self.module['read_asset_state'](mesh)
+
+    def test_signature_check_detects_changed_geometry_and_slot_layout(self):
+        check=self.module['signatures_match'];baseline={'points':[[0.,1.,2.]],'slots':['A','B'],'vertices':3}
+        self.assertTrue(check(baseline,{'points':[[.001,1.,2.]],'slots':['A','B'],'vertices':3}))
+        self.assertFalse(check(baseline,{'points':[[1.,1.,2.]],'slots':['A','B'],'vertices':3}))
+        self.assertFalse(check(baseline,{'points':[[0.,1.,2.]],'slots':['B','A'],'vertices':3}))
+
+    def test_unknown_scope_rejected_before_copy(self):
+        with self.assertRaises(RuntimeError):self.finish(self.tool.dispatch('apply',{'scope':'invalid'}))
+        self.assertEqual(self.copies,0)

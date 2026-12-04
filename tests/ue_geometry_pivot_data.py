@@ -23,7 +23,13 @@ class Selection:
     def __getattr__(self,key):return getattr(actors_api,key)
 
 
+class AssetSelection:
+    @staticmethod
+    def get_selected_assets():return [a.static_mesh_component.static_mesh for a in selection]
+
+
 class Proxy:
+    EditorUtilityLibrary=AssetSelection
     def get_editor_subsystem(self,kind):return Selection() if kind==u.EditorActorSubsystem else u.get_editor_subsystem(kind)
     def __getattr__(self,key):return getattr(u,key)
 
@@ -111,7 +117,18 @@ try:
             assert changed.get_editor_property('nanite_settings').enabled==mesh.get_editor_property('nanite_settings').enabled
         result=finish(tool.dispatch('restore',{}));assert result['changed']==1 and not result['failed'],result
         assert actor.static_mesh_component.static_mesh==mesh
-        report['checks'].append({'mesh':mesh.get_name(),'lod_sources':len(lods),'uv_normals_tangents_materials':True,'collision':True,'restore':True})
+        selection[:]=[actor]
+        for position in ('bottom','top'):
+            result=finish(tool.dispatch('apply',{'scope':'assets','position':position}))
+            assert result['changed']==1 and not result['failed'],result
+            assert actor.static_mesh_component.static_mesh==mesh
+            for original,(read,write,lod_index) in zip(before,lods):assert close(original,attrs(mesh,read)),(mesh.get_name(),lod_index,'asset mode attributes')
+            assert close(collision_before,collision_box(actor),.03),(mesh.get_name(),'asset mode collision')
+            assert all(abs(editor.get_lod_reduction_settings(mesh,i).percent_triangles-value)<1e-5 for i,value in enumerate(reduction_before))
+        result=finish(tool.dispatch('restore',{'scope':'assets'}));assert result['changed']==1 and not result['failed'],result
+        for original,(read,write,lod_index) in zip(before,lods):assert close(original,attrs(mesh,read)),(mesh.get_name(),lod_index,'asset mode restore')
+        assert close(collision_before,collision_box(actor),.03)
+        report['checks'].append({'asset_mode':True,'mesh':mesh.get_name(),'lod_sources':len(lods),'uv_normals_tangents_materials':True,'collision':True,'restore':True})
     report['ok']=True
 except Exception:report['error']=traceback.format_exc()
 finally:REPORT.write_text(json.dumps(report,indent=2),encoding='utf-8')
