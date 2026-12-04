@@ -42,8 +42,8 @@
   },
   {
     "id": "pivot",
-    "title": "底部操作枢轴",
-    "description": "将选中模型的操作枢轴移到底部，保持模型位置及变换原值。",
+    "title": "顶部／底部枢轴",
+    "description": "选择顶部或底部，将选中模型的操作枢轴移到对应中心，保持模型变换原值。",
     "engine": "engines/pivot.py",
     "interface": "ui/pivot.html",
     "entry_class": "PivotTool",

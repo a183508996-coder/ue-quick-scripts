@@ -7,7 +7,7 @@ python scripts/build.py --check
 python -m unittest discover -s tests -v
 ```
 
-目前 51 项测试覆盖构建、登记扩展、实际 loopback 服务、四模块状态隔离、任务调度、材质读取、枢轴预览/重复/选择变化/失败恢复，以及 A→B 匹配/写入/恢复。测试中的 Unreal 对象是最小替身，不替代真正的 UE 验证。
+目前 54 项测试覆盖构建、登记扩展、实际 loopback 服务、四模块状态隔离、任务调度、材质读取、枢轴顶部/底部预览/切换/重复/选择变化/失败恢复，以及 A→B 匹配/写入/恢复。测试中的 Unreal 对象是最小替身，不替代真正的 UE 验证。开发环境可另运行 `node tests/test_pivot_ui.cjs` 检查实际页面脚本的选择、请求参数和处理中禁用状态，只需 Node 标准库，运行工具箱不需要 Node。
 
 ## UE 原生 smoke 测试
 

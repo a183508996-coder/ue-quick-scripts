@@ -83,3 +83,20 @@ class PivotTests(unittest.TestCase):
     def test_empty_selection_and_unknown_action(self):
         for action in ['apply','preview','unknown']:
             with self.assertRaises(RuntimeError):self.finish(self.tool.dispatch(action,{}))
+    def test_top_preview_uses_world_top_without_writing(self):
+        a=Actor('A',V(10,20,300));self.selection=[a]
+        result=self.finish(self.tool.dispatch('preview',{'position':'top'}))
+        self.assertEqual(result['position'],'top');self.assertEqual(result['actors'][0]['pivot_after'],[0.,0.,100.])
+        self.assertEqual(a.modified,0)
+    def test_top_bottom_switch_and_repeat(self):
+        a=Actor('A',V(100,200,300),V(2,3,-1));self.selection=[a]
+        for position,expected in [('top',-100.),('bottom',0.),('top',-100.)]:
+            result=self.finish(self.tool.dispatch('apply',{'position':position}))
+            self.assertEqual(result['changed'],1);self.assertEqual(a.offset.z,expected)
+            again=self.finish(self.tool.dispatch('apply',{'position':position}));self.assertEqual(again['changed'],0)
+        self.assertEqual(self.vec(a.location),[100.,200.,300.]);self.assertEqual(self.vec(a.scale),[2.,3.,-1.])
+    def test_invalid_position_is_rejected_before_edit(self):
+        a=Actor('A');self.selection=[a]
+        for position in ['center','TOP',None,[]]:
+            with self.assertRaisesRegex(RuntimeError,'顶部或底部'):self.finish(self.tool.dispatch('apply',{'position':position}))
+        self.assertEqual(a.modified,0)

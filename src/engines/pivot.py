@@ -1,4 +1,4 @@
-"""Editor-only bottom pivot offsets; geometry and Actor transforms stay intact."""
+"""Editor-only top/bottom pivot offsets; geometry and Actor transforms stay intact."""
 import math
 import time
 import unreal
@@ -8,7 +8,7 @@ def xyz(v):
     return [float(v.x),float(v.y),float(v.z)]
 
 
-def selected_plan():
+def selected_plan(position='bottom'):
     subsystem=unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
     selection=list(subsystem.get_selected_level_actors())
     entries=[];skipped=[];seen=set()
@@ -24,8 +24,8 @@ def selected_plan():
         if any(not math.isfinite(v) or abs(v)<1e-8 for v in scale):
             skipped.append({'actor':label,'reason':'缩放为零或无效，无法可靠计算局部枢轴'});continue
         origin,extent=actor.get_actor_bounds(False)
-        bottom=unreal.Vector(origin.x,origin.y,origin.z-extent.z)
-        offset=unreal.MathLibrary.inverse_transform_location(transform,bottom)
+        point=unreal.Vector(origin.x,origin.y,origin.z+(extent.z if position=='top' else -extent.z))
+        offset=unreal.MathLibrary.inverse_transform_location(transform,point)
         if any(not math.isfinite(v) for v in xyz(offset)):
             skipped.append({'actor':label,'reason':'包围盒或变换包含无效数值'});continue
         old=actor.get_editor_property('pivot_offset')
@@ -48,18 +48,23 @@ class PivotTool:
     def dispatch(self,action,data):
         if action=='info':return {'ready':True}
         if action not in ('preview','apply'):raise RuntimeError('未知枢轴操作')
+        position=data.get('position','bottom')
+        if position not in ('bottom','top'):raise RuntimeError('枢轴位置只能选择顶部或底部')
+        label='顶部' if position=='top' else '底部'
         started=time.perf_counter()
-        subsystem,selection,entries,skipped=selected_plan()
+        subsystem,selection,entries,skipped=selected_plan(position)
         if not entries:raise RuntimeError('请在世界大纲选择具有网格资产的静态网格 Actor；零缩放对象不支持。')
         result=describe(selection,entries,skipped)
+        result['position']=position
         if action=='preview':return result
-        yield '正在将 '+str(len(entries))+' 个模型的操作枢轴设到底部中心…'
+        yield '正在将 '+str(len(entries))+' 个模型的操作枢轴设到'+label+'中心…'
         # Re-read after yielding: selection/transform may have changed in the editor.
-        subsystem,selection,entries,skipped=selected_plan()
+        subsystem,selection,entries,skipped=selected_plan(position)
         if not entries:raise RuntimeError('当前选择已改变，请重新选择模型')
         result=describe(selection,entries,skipped)
+        result['position']=position
         written=[]
-        with unreal.ScopedEditorTransaction('Set selected Actor pivots to bottom') as transaction:
+        with unreal.ScopedEditorTransaction('Set selected Actor pivots to '+position) as transaction:
             try:
                 for entry in entries:
                     if not entry['changed']:continue
@@ -82,5 +87,5 @@ class PivotTool:
         except Exception:
             warnings.append('枢轴已写入，但操作轴刷新未完成；请重新选择模型并切到选择模式 Shift+1。')
         result.update(changed=len(written),warnings=warnings,elapsed_seconds=round(time.perf_counter()-started,3),
-                      message='操作枢轴处理完成。模型和 Actor 变换保持原样；检查后保存关卡。可用 UE 撤销枢轴修改。')
+                      message=label+'操作枢轴处理完成。模型和 Actor 变换保持原样；检查后保存关卡。可用 UE 撤销枢轴修改。')
         return result

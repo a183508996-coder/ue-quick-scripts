@@ -16,5 +16,5 @@ for row in report['reload']['actors']:
     r=a.get_actor_rotation();assert close([r.pitch,r.yaw,r.roll],s['rotation'])
     o,e=a.get_actor_bounds(False);assert close(vec(o),s['origin']) and close(vec(e),s['extent'])
     world=u.MathLibrary.transform_location(a.get_actor_transform(),a.get_editor_property('pivot_offset'))
-    assert close(vec(world),[o.x,o.y,o.z-e.z])
+    assert close(vec(world),[o.x,o.y,o.z+(e.z if row.get('position')=='top' else -e.z)])
 (saved/'reload_results.json').write_text(json.dumps({'ok':True,'actors_verified':len(report['reload']['actors']),'engine':u.SystemLibrary.get_engine_version()},indent=2),encoding='utf8')

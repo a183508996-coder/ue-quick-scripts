@@ -70,19 +70,36 @@ try:
     check('no_actor_added_or_removed',len(actor_api.get_all_level_actors())==original_count)
     check('mesh_asset_bounds_and_materials_unchanged',mesh_snapshot(mesh)==mesh_bounds)
     check('selection_preserved_injected_boundary',set(a.get_path_name() for a in selected.get_selected_level_actors())==set(a.get_path_name() for a in selection))
-    def is_bottom(a):
+    def at_position(a,position='bottom'):
         o,e=a.get_actor_bounds(False)
         world=u.MathLibrary.transform_location(a.get_actor_transform(),a.get_editor_property('pivot_offset'))
-        return close(vec(world),[o.x,o.y,o.z-e.z])
-    check('rotated_scaled_negative_scale_pivots_at_world_bottom',all(is_bottom(a) for a in actors))
+        return close(vec(world),[o.x,o.y,o.z+(e.z if position=='top' else -e.z)])
+    check('rotated_scaled_negative_scale_pivots_at_world_bottom',all(at_position(a) for a in actors))
     start=time.perf_counter()
     for i in range(20):
         repeated=finish(suite.dispatch('pivot/apply',{}));assert repeated['changed']==0 and repeated['already']==200
     report['repeat_20_seconds']=round(time.perf_counter()-start,3)
-    check('repeat_20_times_idempotent',all(is_bottom(a) and snapshot(a)==before[a.get_path_name()] for a in actors))
+    check('repeat_20_times_idempotent',all(at_position(a) and snapshot(a)==before[a.get_path_name()] for a in actors))
+    top_preview=finish(suite.dispatch('pivot/preview',{'position':'top'}))
+    check('top_preview_does_not_move_bottom_pivots',top_preview['position']=='top' and top_preview['to_change']==200 and all(at_position(a) for a in actors))
+    top=finish(suite.dispatch('pivot/apply',{'position':'top'}))
+    report['top_batch']={k:top[k] for k in ('changed','elapsed_seconds','warnings')}
+    check('top_world_center_with_rotations_and_negative_scale',top['changed']==200 and all(at_position(a,'top') for a in actors))
+    for i in range(20):
+        again=finish(suite.dispatch('pivot/apply',{'position':'top'}));assert again['changed']==0
+    check('top_repeat_20_times_idempotent',all(at_position(a,'top') for a in actors))
+    for i in range(20):
+        position='bottom' if i%2==0 else 'top'
+        result=finish(suite.dispatch('pivot/apply',{'position':position}))
+        assert result['changed']==200 and all(at_position(a,position) for a in actors)
+    check('top_bottom_switch_20_times_preserves_transforms',all(snapshot(a)==before[a.get_path_name()] for a in actors))
+    # Save a mixed selection, so a second process verifies both choices.
+    selected.items=list(actors[100:])
+    finish(suite.dispatch('pivot/apply',{'position':'bottom'}))
+    selected.items=list(selection)
     check('zero_scale_not_modified',vec(zero.get_editor_property('pivot_offset'))==[0.,0.,0.])
     assert level_api.save_current_level()
-    report['reload']={'level':level,'actors':[{'name':a.get_name(),'pivot':vec(a.get_editor_property('pivot_offset')),'snapshot':snapshot(a)} for a in actors]}
+    report['reload']={'level':level,'actors':[{'name':a.get_name(),'position':'top' if i<100 else 'bottom','pivot':vec(a.get_editor_property('pivot_offset')),'snapshot':snapshot(a)} for i,a in enumerate(actors)]}
     report['ok']=True;persist()
 except Exception:
     import traceback
