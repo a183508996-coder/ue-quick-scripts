@@ -43,7 +43,7 @@
   {
     "id": "pivot",
     "title": "批量归轴与恢复",
-    "description": "批量设置大纲 Actor 顶部或底部操作轴，保留变换数值，不创建副本；支持恢复。",
+    "description": "真实顶部/底部归轴：位置显示新轴坐标，模型外观不动，不创建网格资产副本。",
     "engine": "engines/pivot.py",
     "interface": "ui/pivot.html",
     "entry_class": "PivotTool",

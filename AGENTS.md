@@ -4,7 +4,7 @@
 - 修改 `src/`，运行 `python scripts/build.py` 生成 `dist/UE材质工具箱.py`。不要只改 dist。
 - 新增功能先读 `docs/ADDING_FEATURES.md`。新增业务模块、HTML、tools.json 登记项，保持既有功能隔离。
 - 保持单文件交付、本机界面、无第三方 Python 包的使用方式，除非用户明确改变要求。
-- 用户最新要求第四页只改大纲 Actor 的编辑器 `pivot_offset`，保留 Location/Rotation/Scale，不创建副本、不写网格资产。不得把操作枢轴宣称为资产真实原点或运行时旋转中心；不再使用 Geometry Script 或自制插件。恢复仅保存原偏移，不自动清理或回退旧版生成资产。
+- 用户最新澄清：Actor 原点起初在世界原点，Location 为零；真实归轴到顶部/底部后 Location 必须显示新轴坐标，同时模型世界几何不动。不创建网格资产副本，直接平移原网格并补偿所有已加载共享实例；共享实例要求不同原点时整项拒绝。允许 UE 自带 Geometry Script，无自制插件。恢复只记录累计平移量并反向归轴，临时内存缓存仅供失败回退。不要再声称仅改 pivot_offset 即满足要求。
 - 使用 `python scripts/build.py --check` 和 `python -m unittest discover -s tests -v` 验证。
 - 改动 UE 材质逻辑时，增加有意义的回归验证；新增引擎 API 调用需在对应 UE 版本验证。
 - UE 原生测试使用独立临时资产，记录并只清理本次创建的资产；不保存或覆盖用户正式资产。
