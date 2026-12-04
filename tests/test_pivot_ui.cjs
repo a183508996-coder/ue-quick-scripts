@@ -3,7 +3,8 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const html=fs.readFileSync(path.join(__dirname,'../src/ui/pivot.html'),'utf8');
 const nodes=Object.fromEntries(['preview','apply','status','detail'].map(id=>[id,{disabled:false,textContent:''}]));
 const radios=[{value:'bottom',checked:true},{value:'top',checked:false}];
-const controls=[...Object.values(nodes).slice(0,2),...radios];let current,requests=[];
+nodes.includeChildren={checked:true,disabled:false};
+const controls=[nodes.preview,nodes.apply,nodes.includeChildren,...radios];let current,requests=[];
 const document={getElementById:id=>nodes[id],querySelector:()=>radios.find(r=>r.checked),querySelectorAll:selector=>selector==='input[name=position]'?radios:controls};
 async function fetch(url,options){
   if(options?.method==='POST'){
@@ -22,6 +23,8 @@ vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],{document,locat
     await nodes.apply.onclick();assert(nodes.status.textContent.includes('已在'+label));
     assert(controls.every(c=>!c.disabled));
   }
-  assert.deepEqual(requests.map(r=>r.position),['bottom','bottom','top','top','bottom','bottom']);
+  assert(requests.every(r=>r.include_children===true));
+  nodes.includeChildren.checked=false;await nodes.preview.onclick();assert.equal(requests.at(-1).include_children,false);
+  assert.deepEqual(requests.slice(0,6).map(r=>r.position),['bottom','bottom','top','top','bottom','bottom']);
   console.log('Pivot UI: bottom/top selection, preview/apply payloads and busy controls passed.');
 })().catch(error=>{console.error(error);process.exitCode=1});

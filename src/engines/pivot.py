@@ -8,14 +8,17 @@ def xyz(v):
     return [float(v.x),float(v.y),float(v.z)]
 
 
-def selected_plan(position='bottom'):
+def selected_plan(position='bottom',include_children=False):
     subsystem=unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
     selection=list(subsystem.get_selected_level_actors())
     entries=[];skipped=[];seen=set()
-    for actor in selection:
+    pending=list(reversed(selection))
+    while pending:
+        actor=pending.pop()
         key=actor.get_path_name()
         if key in seen:continue
         seen.add(key)
+        if include_children:pending.extend(reversed(actor.get_attached_actors()))
         label=actor.get_actor_label()
         if not isinstance(actor,unreal.StaticMeshActor) or not actor.static_mesh_component.static_mesh:
             skipped.append({'actor':label,'reason':'不是具有网格资产的 StaticMeshActor'});continue
@@ -50,19 +53,21 @@ class PivotTool:
         if action not in ('preview','apply'):raise RuntimeError('未知枢轴操作')
         position=data.get('position','bottom')
         if position not in ('bottom','top'):raise RuntimeError('枢轴位置只能选择顶部或底部')
+        include_children=data.get('include_children',False)
+        if not isinstance(include_children,bool):raise RuntimeError('包含子模型选项必须为布尔值')
         label='顶部' if position=='top' else '底部'
         started=time.perf_counter()
-        subsystem,selection,entries,skipped=selected_plan(position)
+        subsystem,selection,entries,skipped=selected_plan(position,include_children)
         if not entries:raise RuntimeError('请在世界大纲选择具有网格资产的静态网格 Actor；零缩放对象不支持。')
         result=describe(selection,entries,skipped)
-        result['position']=position
+        result.update(position=position,include_children=include_children)
         if action=='preview':return result
         yield '正在将 '+str(len(entries))+' 个模型的操作枢轴设到'+label+'中心…'
         # Re-read after yielding: selection/transform may have changed in the editor.
-        subsystem,selection,entries,skipped=selected_plan(position)
+        subsystem,selection,entries,skipped=selected_plan(position,include_children)
         if not entries:raise RuntimeError('当前选择已改变，请重新选择模型')
         result=describe(selection,entries,skipped)
-        result['position']=position
+        result.update(position=position,include_children=include_children)
         written=[]
         with unreal.ScopedEditorTransaction('Set selected Actor pivots to '+position) as transaction:
             try:

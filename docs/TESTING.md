@@ -7,7 +7,7 @@ python scripts/build.py --check
 python -m unittest discover -s tests -v
 ```
 
-目前 54 项测试覆盖构建、登记扩展、实际 loopback 服务、四模块状态隔离、任务调度、材质读取、枢轴顶部/底部预览/切换/重复/选择变化/失败恢复，以及 A→B 匹配/写入/恢复。测试中的 Unreal 对象是最小替身，不替代真正的 UE 验证。开发环境可另运行 `node tests/test_pivot_ui.cjs` 检查实际页面脚本的选择、请求参数和处理中禁用状态，只需 Node 标准库，运行工具箱不需要 Node。
+目前 57 项测试覆盖构建、登记扩展、实际 loopback 服务、四模块状态隔离、任务调度、材质读取、枢轴顶部/底部预览/切换/递归去重/重复/选择变化/失败恢复，以及 A→B 匹配/写入/恢复。测试中的 Unreal 对象是最小替身，不替代真正的 UE 验证。开发环境可另运行 `node tests/test_pivot_ui.cjs` 检查实际页面脚本的选择、请求参数和处理中禁用状态，只需 Node 标准库，运行工具箱不需要 Node。
 
 ## UE 原生 smoke 测试
 
@@ -24,7 +24,7 @@ python -m unittest discover -s tests -v
 
 ## 枢轴原生检查
 
-在隔离的 UE 5.7 / 5.8 工程执行 tests/ue_pivot_workflow.py，再用另一个编辑器进程执行 tests/ue_pivot_reload.py。测试创建独立命名的关卡，检查 200 个 Actor 的平移、旋转、非均匀和负缩放、非法选择、20 次重复操作、网格包围盒与材质保持、保存重载。结果位于工程 Saved/PivotRegression。
+在隔离的 UE 5.7 / 5.8 工程执行 tests/ue_pivot_workflow.py，再用另一个编辑器进程执行 tests/ue_pivot_reload.py。测试创建独立命名的关卡，检查 700 个 Actor 的平移、旋转、非均匀和负缩放、非法选择、20 次重复操作、附加父级递归处理、世界与相对变换保持、网格包围盒与材质保持、保存重载。结果位于工程 Saved/PivotRegression。
 
 Commandlet 不提供真实大纲选择，测试只注入选择边界，其余 Actor/资产/事务/关卡 API 均由 UE 执行。此测试不验证实时 GUI 的操作轴显示或人工撤销快捷键。测试工程保留此次生成的关卡便于复核，不触碰正式资产。
 

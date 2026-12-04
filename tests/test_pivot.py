@@ -14,6 +14,8 @@ class Actor:
         self.label=label;self.location=location or V();self.scale=scale or V(1,1,1)
         self.offset=V();self.modified=0;self.fail=False
         self.static_mesh_component=types.SimpleNamespace(static_mesh=object())
+        self.children=[]
+    def get_attached_actors(self):return list(self.children)
     def get_path_name(self):return self.label
     def get_actor_label(self):return self.label
     def get_actor_scale3d(self):return self.scale
@@ -99,4 +101,22 @@ class PivotTests(unittest.TestCase):
         a=Actor('A');self.selection=[a]
         for position in ['center','TOP',None,[]]:
             with self.assertRaisesRegex(RuntimeError,'顶部或底部'):self.finish(self.tool.dispatch('apply',{'position':position}))
+        self.assertEqual(a.modified,0)
+    def test_children_opt_in_deduplicates_and_retains_original_selection(self):
+        parent=Actor('Parent');parent.static_mesh_component.static_mesh=None
+        a,b=Actor('Child',V(123,456,789)),Actor('Grandchild',V(-111,333,555))
+        a.offset=b.offset=V(1,2,3);parent.children=[a];a.children=[b];b.children=[parent]
+        self.selection=[parent,a]
+        result=self.finish(self.tool.dispatch('apply',{'include_children':True,'position':'top'}))
+        self.assertEqual(result['eligible'],2);self.assertEqual(result['changed'],2)
+        self.assertEqual(a.modified,1);self.assertEqual(b.modified,1);self.assertEqual(parent.modified,0)
+        self.assertEqual(self.selection,[parent,a]);self.assertEqual(self.vec(a.location),[123.,456.,789.])
+        self.assertEqual(self.vec(b.location),[-111.,333.,555.])
+    def test_children_excluded_by_default(self):
+        parent,child=Actor('Parent'),Actor('Child');parent.offset=child.offset=V(1,2,3)
+        parent.children=[child];self.selection=[parent]
+        self.finish(self.tool.dispatch('apply',{}));self.assertEqual(child.modified,0)
+    def test_invalid_child_scope_does_not_edit(self):
+        a=Actor('A');self.selection=[a]
+        with self.assertRaisesRegex(RuntimeError,'布尔值'):self.finish(self.tool.dispatch('apply',{'include_children':'false'}))
         self.assertEqual(a.modified,0)

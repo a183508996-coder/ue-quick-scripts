@@ -42,8 +42,8 @@
   },
   {
     "id": "pivot",
-    "title": "顶部／底部枢轴",
-    "description": "选择顶部或底部，将选中模型的操作枢轴移到对应中心，保持模型变换原值。",
+    "title": "批量枢轴（保留位置）",
+    "description": "批量设置顶部或底部操作枢轴，保留每个 Actor 原有位置、旋转和缩放，可包含附加子模型。",
     "engine": "engines/pivot.py",
     "interface": "ui/pivot.html",
     "entry_class": "PivotTool",
