@@ -171,7 +171,7 @@ try:
     color_instance=color_mesh.get_material(0);color_value=M.get_material_instance_vector_parameter_value(color_instance,'BaseColor_Tint')
     check('FBX_pure_color_and_no_default_texture_copied',color_result['created']==1 and color_result['textures']==0 and not color_result['skipped'] and all(abs(x-y)<1e-5 for x,y in zip([color_value.r,color_value.g,color_value.b,color_value.a],[.2,.4,.6,1.])))
     check('FBX_pure_color_map_switch_disabled',not M.get_material_instance_static_switch_parameter_value(color_instance,'Use_BaseColor_Texture'))
-    # Native Edit Pivot requires a GUI level-editor context; see ue_native_pivot_workflow.py.
+    # Geometry Script pivot has separate GUI and mesh-data tests; see ue_geometry_pivot_workflow.py.
     E.save_loaded_assets(meshes,only_if_is_dirty=False)
     report['reload_expectations']=[{'mesh':path(mesh),'materials':[path(slot.material_interface) for slot in mesh.get_editor_property('static_materials')],'roughness':M.get_material_instance_scalar_parameter_value(mesh.get_material(0),roughness),'parameter':roughness} for mesh in meshes]
     check('all_three_engines_used_through_suite_dispatch',True)

@@ -6,12 +6,13 @@ import traceback
 import unreal
 
 unreal.EditorPythonScripting.set_keep_python_script_alive(True)
-REPORT=Path(unreal.Paths.project_saved_dir())/'QuickPivotNativeRegression.json'
+REPORT=Path(unreal.Paths.project_saved_dir())/'QuickPivotGeometryRegression.json'
 record=json.loads(REPORT.read_text(encoding='utf-8'));assert record['ok']
-native=unreal.UEQuickPivotLibrary
 sub=unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 root=Path(__file__).resolve().parents[1]
-tool=runpy.run_path(str(root/'src/engines/pivot.py'),init_globals={'INTERFACE':''})['PivotTool']()
+module=runpy.run_path(str(root/'src/engines/pivot.py'),init_globals={'INTERFACE':''})
+native=module['geometry_api']()
+tool=module['PivotTool']();tool.dispatch.__globals__['geometry_api']=lambda:native
 result={}
 
 
@@ -56,7 +57,7 @@ def tick(delta):
 
 
 def finish():
-    (REPORT.parent/'QuickPivotNativeReload.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
+    (REPORT.parent/'QuickPivotGeometryReload.json').write_text(json.dumps(result,indent=2),encoding='utf-8')
     unreal.unregister_slate_post_tick_callback(handle)
     unreal.SystemLibrary.quit_editor()
 handle=unreal.register_slate_post_tick_callback(tick)

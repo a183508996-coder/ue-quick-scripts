@@ -1,4 +1,5 @@
 import runpy
+import json
 import sys
 import types
 from pathlib import Path
@@ -28,12 +29,14 @@ class Actor:
     def get_actor_location(self):return self.location
     def get_actor_transform(self):return self.location
     def set_actor_transform(self,t,*args):self.location=t
-    def get_editor_property(self,n):return self.offset
+    def get_editor_property(self,n):
+        if n=='actor_guid':return types.SimpleNamespace(to_string=lambda:self.label)
+        return self.offset
     def set_editor_property(self,n,v):self.offset=v
     def modify(self):pass
 
 
-class NativePivotTests(unittest.TestCase):
+class PivotTests(unittest.TestCase):
     def setUp(self):
         self.selection=[];self.ended=0;self.copies=0;self.reject='';self.bad_actor=None
         fake=types.ModuleType('unreal');fake.StaticMeshActor=Actor;fake.Vector=V;fake.EditorActorSubsystem=object()
@@ -56,11 +59,15 @@ class NativePivotTests(unittest.TestCase):
         self.native=types.SimpleNamespace(bridge_version=lambda:1,validation_error=lambda a:'',has_original=lambda a:a.initial is not None,
             target_point=lambda a,top:V(100,200,350 if top else 250),geometry_samples=lambda a:[V(1,2,3)],
             begin_batch=lambda:self.reject,end_batch=end,apply_selected_pivot=apply,capture_original=capture,restore_original=restore,restore_reference_state=rollback)
-        fake.UEQuickPivotLibrary=self.native;self.fake=fake
+        self.fake=fake
         previous=sys.modules.get('unreal');sys.modules['unreal']=fake
         self.addCleanup(lambda:sys.modules.pop('unreal',None) if previous is None else sys.modules.__setitem__('unreal',previous))
         module=runpy.run_path(str(Path(__file__).resolve().parents[1]/'src/engines/pivot.py'),init_globals={'INTERFACE':''})
         self.tool=module['PivotTool']()
+        self.module=module;self.raw_metadata=''
+        fake.EditorAssetLibrary.get_metadata_tag=lambda actor,tag:self.raw_metadata
+        self.actual_api=module['geometry_api']
+        self.tool.dispatch.__globals__['geometry_api']=lambda:self.native
 
     def finish(self,operation):
         while True:
@@ -88,12 +95,12 @@ class NativePivotTests(unittest.TestCase):
         self.assertIs(a.static_mesh_component.static_mesh,a.mesh);self.assertEqual(a.location.z,300)
         self.assertEqual(b.location.z,250);self.assertEqual(self.selection,[a,b]);self.assertEqual(self.ended,1)
 
-    def test_missing_plugin_and_active_tool_reject_before_asset_change(self):
+    def test_missing_builtin_api_and_preflight_reject_before_asset_change(self):
         self.selection=[Actor('A')];self.reject='Finish current tool'
         with self.assertRaisesRegex(RuntimeError,'Finish current tool'):self.finish(self.tool.dispatch('apply',{}))
         self.assertEqual(self.copies,0)
-        del self.fake.UEQuickPivotLibrary
-        with self.assertRaisesRegex(RuntimeError,'UEQuickPivot'):self.finish(self.tool.dispatch('apply',{}))
+        self.tool.dispatch.__globals__['geometry_api']=self.actual_api
+        with self.assertRaisesRegex(RuntimeError,'Geometry Script'):self.finish(self.tool.dispatch('apply',{}))
 
     def test_restore_without_snapshot_is_rejected(self):
         self.selection=[Actor('A')]
@@ -117,3 +124,25 @@ class NativePivotTests(unittest.TestCase):
         self.finish(self.tool.dispatch('apply',{}))
         self.assertEqual(self.finish(self.tool.dispatch('apply',{}))['changed'],0)
         self.assertEqual(self.copies,1)
+
+    def initial_record(self):
+        return {'schema':1,'guid':'A','mesh':'/Game/A.A','world_location':[100,200,300],
+                'relative_rotation':[17,23,7],'relative_scale':[1,1.5,2],'pivot_offset':[0,0,0],
+                'parent':{'path':'','rotation':[0,0,0,1],'scale':[1,1,1]}}
+
+    def test_initial_metadata_roundtrip_and_copied_actor_identity(self):
+        record=self.initial_record();self.raw_metadata=json.dumps(record)
+        self.assertEqual(self.module['read_original'](Actor('A')),record)
+        self.assertIsNone(self.module['read_original'](Actor('B')))
+
+    def test_corrupt_initial_metadata_is_not_silently_ignored(self):
+        self.raw_metadata='{broken'
+        with self.assertRaisesRegex(RuntimeError,'记录损坏'):self.module['read_original'](Actor('A'))
+
+    def test_initial_metadata_rejects_nonfinite_transform(self):
+        record=self.initial_record();record['world_location'][0]=float('nan');self.raw_metadata=json.dumps(record)
+        with self.assertRaisesRegex(RuntimeError,'记录损坏'):self.module['read_original'](Actor('A'))
+
+    def test_initial_metadata_rejects_incomplete_parent_state(self):
+        record=self.initial_record();record['parent']={'path':''};self.raw_metadata=json.dumps(record)
+        with self.assertRaisesRegex(RuntimeError,'记录损坏'):self.module['read_original'](Actor('A'))

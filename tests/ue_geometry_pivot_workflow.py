@@ -1,4 +1,4 @@
-"""Run with -ExecutePythonScript in a disposable GUI editor project, never a production map."""
+"""Geometry Script-only integration in a disposable GUI editor project; no custom plugin."""
 import json
 import os
 from pathlib import Path
@@ -9,13 +9,27 @@ import unreal
 
 unreal.EditorPythonScripting.set_keep_python_script_alive(True)
 ROOT=Path(__file__).resolve().parents[1]
-REPORT=Path(unreal.Paths.project_saved_dir())/'QuickPivotNativeRegression.json'
+REPORT=Path(unreal.Paths.project_saved_dir())/'QuickPivotGeometryRegression.json'
 N=int(os.environ.get('UE_PIVOT_TEST_COUNT','8'))
-native=unreal.UEQuickPivotLibrary
 sub=unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
 module=runpy.run_path(str(ROOT/'src/engines/pivot.py'),init_globals={'INTERFACE':''})
-tool=module['PivotTool']()
+native=module['geometry_api']()
+assert not hasattr(unreal,'UEQuickPivotLibrary'),'Custom plugin must not be loaded in this project'
+tool=module['PivotTool']();tool.dispatch.__globals__['geometry_api']=lambda:native
 report={'count':N,'version':unreal.SystemLibrary.get_engine_version(),'steps':[]}
+
+if os.environ.get('UE_GEOMETRY_DEBUG'):
+    restore_method=native.restore_original
+    restores=[]
+    def debug_restore(actor):
+        before=module['parent_state'](actor.static_mesh_component)
+        original=module['read_original'](actor)
+        result=restore_method(actor)
+        restores.append({'actor':actor.get_actor_label(),'record':original,'parent_now':before,'result':str(result),'actor_after':str(actor.get_actor_transform())})
+        (REPORT.parent/'GeometryRestoreDebug.json').write_text(json.dumps(restores,indent=2),encoding='utf-8')
+        return result
+    native.restore_original=debug_restore
+
 
 if os.environ.get('UE_PIVOT_DEBUG'):
     debug=[]
@@ -32,7 +46,7 @@ if os.environ.get('UE_PIVOT_DEBUG'):
             debug.append(row)
             (REPORT.parent/'NativePivotDebug.json').write_text(json.dumps(debug,indent=2),encoding='utf-8')
             return error
-    tool.dispatch.__globals__['bridge']=lambda:DebugNative()
+    tool.dispatch.__globals__['geometry_api']=lambda:DebugNative()
 
 
 def vector(v):return [v.x,v.y,v.z]
@@ -45,7 +59,7 @@ def run():
     # Wait until Modeling Mode has a viewport and a valid level editor host.
     for _ in range(60):yield
     mesh=unreal.load_asset('/Engine/BasicShapes/Cube')
-    map_path='/Game/NativePivotRegression/Test_'+str(int(time.time()))
+    map_path='/Game/GeometryPivotRegression/Test_'+str(int(time.time()))
     assert unreal.EditorLevelLibrary.new_level(map_path)
     if os.environ.get('UE_PIVOT_TEST_FBX_FILE'):
         task=unreal.AssetImportTask();task.filename=os.environ['UE_PIVOT_TEST_FBX_FILE']
@@ -85,18 +99,20 @@ def run():
             def __getattr__(self,name):return getattr(native,name)
             def apply_selected_pivot(self,top):
                 error=native.apply_selected_pivot(top)
-                return error or 'Injected failure after native mesh bake'
-        tool.dispatch.__globals__['bridge']=lambda:FailAfterBake()
+                assert not error,error
+                return 'Injected failure after geometry mesh bake'
+        tool.dispatch.__globals__['geometry_api']=lambda:FailAfterBake()
         sub.set_selected_level_actors([actors[0]])
         op=tool.dispatch('apply',{'position':'bottom'})
         while True:
             try:next(op);yield
             except StopIteration as done:fault_result=done.value;break
         assert fault_result['changed']==0 and len(fault_result['failed'])==1,fault_result
+        assert 'Injected failure after geometry mesh bake' in fault_result['failed'][0]['reason'],fault_result
         for actor in actors:
             assert same_samples(baseline[actor.get_path_name()]['samples'],samples(actor)),actor.get_actor_label()
             assert actor.static_mesh_component.static_mesh==mesh
-        tool.dispatch.__globals__['bridge']=lambda:native
+        tool.dispatch.__globals__['geometry_api']=lambda:native
         sub.set_selected_level_actors([parent,actors[0]])
         report['fault_rollback_verified']=True
     for position in ('bottom','top'):
@@ -115,7 +131,7 @@ def run():
             assert [actor.static_mesh_component.get_material(i) for i in range(actor.static_mesh_component.get_num_materials())]==baseline[actor.get_path_name()]['materials']
         assert outsider.static_mesh_component.static_mesh==mesh and same_samples(outsider_before,samples(outsider))
         report['steps'].append({'operation':position,'changed':result['changed'],'seconds':result['elapsed_seconds']})
-        unreal.log('NATIVE_PIVOT_TEST '+json.dumps(report['steps'][-1]))
+        unreal.log('GEOMETRY_PIVOT_TEST '+json.dumps(report['steps'][-1]))
     op=tool.dispatch('restore',{'include_children':True})
     while True:
         try:next(op);yield
@@ -138,7 +154,7 @@ def run():
     report.update(ok=True,map=map_path,actors=[{'path':a.get_path_name(),'samples':baseline[a.get_path_name()]['samples'],
                   'initial_location':vector(baseline[a.get_path_name()]['transform'].translation)} for a in actors])
     REPORT.write_text(json.dumps(report,indent=2),encoding='utf-8')
-    unreal.log('NATIVE_PIVOT_TEST_SUCCESS '+str(REPORT))
+    unreal.log('GEOMETRY_PIVOT_TEST_SUCCESS '+str(REPORT))
 
 
 operation=run()
