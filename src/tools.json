@@ -43,7 +43,7 @@
   {
     "id": "pivot",
     "title": "批量归轴与恢复",
-    "description": "使用 UE 自带 Geometry Script 批量顶部或底部真实归轴、保持模型世界位置，并恢复初始状态。",
+    "description": "批量设置大纲 Actor 顶部或底部操作轴，保留变换数值，不创建副本；支持恢复。",
     "engine": "engines/pivot.py",
     "interface": "ui/pivot.html",
     "entry_class": "PivotTool",
