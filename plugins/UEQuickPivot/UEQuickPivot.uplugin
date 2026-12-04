@@ -1,0 +1,14 @@
+{
+  "FileVersion": 3,
+  "Version": 1,
+  "VersionName": "0.3.0",
+  "FriendlyName": "UE Quick Pivot Bridge",
+  "Description": "Editor-only bridge to the Modeling Mode Edit Pivot tool.",
+  "Category": "Editor",
+  "CanContainContent": false,
+  "Modules": [{"Name": "UEQuickPivot", "Type": "Editor", "LoadingPhase": "PostEngineInit"}],
+  "Plugins": [
+    {"Name": "ModelingToolsEditorMode", "Enabled": true},
+    {"Name": "MeshModelingToolsetExp", "Enabled": true}
+  ]
+}

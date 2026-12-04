@@ -1,10 +1,10 @@
 // Optional Node standard-library test: execute the page's real request handlers.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const html=fs.readFileSync(path.join(__dirname,'../src/ui/pivot.html'),'utf8');
-const nodes=Object.fromEntries(['preview','apply','status','detail'].map(id=>[id,{disabled:false,textContent:''}]));
+const nodes=Object.fromEntries(['preview','apply','restore','status','detail'].map(id=>[id,{disabled:false,textContent:''}]));
 const radios=[{value:'bottom',checked:true},{value:'top',checked:false}];
 nodes.includeChildren={checked:true,disabled:false};
-const controls=[nodes.preview,nodes.apply,nodes.includeChildren,...radios];let current,requests=[];
+const controls=[nodes.preview,nodes.apply,nodes.restore,nodes.includeChildren,...radios];let current,requests=[];
 const document={getElementById:id=>nodes[id],querySelector:()=>radios.find(r=>r.checked),querySelectorAll:selector=>selector==='input[name=position]'?radios:controls};
 async function fetch(url,options){
   if(options?.method==='POST'){
@@ -20,11 +20,12 @@ vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],{document,locat
     radios.forEach(r=>r.checked=r.value===position);radios.find(r=>r.checked).onchange();
     const label=position==='top'?'顶部':'底部';assert.equal(nodes.apply.textContent,'设置'+label+'枢轴');
     await nodes.preview.onclick();assert(nodes.status.textContent.includes(label));
-    await nodes.apply.onclick();assert(nodes.status.textContent.includes('已在'+label));
+    await nodes.apply.onclick();assert(nodes.status.textContent.includes('已更新'));
     assert(controls.every(c=>!c.disabled));
   }
   assert(requests.every(r=>r.include_children===true));
   nodes.includeChildren.checked=false;await nodes.preview.onclick();assert.equal(requests.at(-1).include_children,false);
+  await nodes.restore.onclick();assert.equal(requests.at(-1).url,'/api/restore');assert(nodes.status.textContent.includes('已恢复'));
   assert.deepEqual(requests.slice(0,6).map(r=>r.position),['bottom','bottom','top','top','bottom','bottom']);
   console.log('Pivot UI: bottom/top selection, preview/apply payloads and busy controls passed.');
 })().catch(error=>{console.error(error);process.exitCode=1});

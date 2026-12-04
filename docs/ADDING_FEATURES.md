@@ -58,4 +58,4 @@ python scripts/build.py --check
 python -m unittest discover -s tests -v
 ```
 
-补充与新逻辑有关的测试，不测试实现细节。涉及 UE API 和资产修改的改动，用独立临时资产做对应版本的实际验证。检查已有三个功能仍然可用，再更新 CHANGELOG。最终交付仍是 dist 下的一个文件。
+补充与新逻辑有关的测试，不测试实现细节。涉及 UE API 和资产修改的改动，用独立临时资产做对应版本的实际验证。检查已有三个功能仍然可用，再更新 CHANGELOG。Python 功能交付仍是 dist 下的一个文件。用户已要求原生建模模式归轴，因此 pivot 功能另随附 plugins/UEQuickPivot；修改该插件时需要使用对应 UE 编译并跑真实 GUI 编辑器及独立进程重载测试。

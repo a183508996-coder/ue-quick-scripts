@@ -42,11 +42,11 @@
   },
   {
     "id": "pivot",
-    "title": "批量枢轴（保留位置）",
-    "description": "批量设置顶部或底部操作枢轴，保留每个 Actor 原有位置、旋转和缩放，可包含附加子模型。",
+    "title": "批量归轴与恢复",
+    "description": "调用建模模式原生编辑枢轴点，批量顶部或底部归轴、保持模型世界位置，并恢复初始状态。",
     "engine": "engines/pivot.py",
     "interface": "ui/pivot.html",
     "entry_class": "PivotTool",
-    "actions": ["info", "preview", "apply"]
+    "actions": ["info", "preview", "apply", "restore"]
   }
 ]
